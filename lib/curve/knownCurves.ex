@@ -8,6 +8,7 @@ defmodule EllipticCurve.Curve.KnownCurves do
 
   @secp256k1Oid [1, 3, 132, 0, 10]
   @prime256v1Oid [1, 2, 840, 10045, 3, 1, 7]
+  @secp384r1Oid [1, 3, 132, 0, 34]
 
   @doc """
   Register a new curve (matching Python's curve.add()).
@@ -42,10 +43,12 @@ defmodule EllipticCurve.Curve.KnownCurves do
     case name do
       :secp256k1 -> secp256k1()
       :prime256v1 -> prime256v1()
+      :secp384r1 -> secp384r1()
       name when is_binary(name) ->
         case name do
           "secp256k1" -> secp256k1()
           "prime256v1" -> prime256v1()
+          "secp384r1" -> secp384r1()
           _ -> raise "Unknown curve: #{name}"
         end
       _ -> raise "Unknown curve: #{inspect(name)}"
@@ -94,7 +97,24 @@ defmodule EllipticCurve.Curve.KnownCurves do
     })
   end
 
+  def secp384r1 do
+    Curve.withDerived(%Curve{
+      name: :secp384r1,
+      nistName: "P-384",
+      A: 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFFFFF0000000000000000FFFFFFFC,
+      B: 0xB3312FA7E23EE7E4988E056BE3F82D19181D9C6EFE8141120314088F5013875AC656398D8A2ED19D2A85C8EDD3EC2AEF,
+      P: 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFFFFF0000000000000000FFFFFFFF,
+      N: 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFC7634D81F4372DDF581A0DB248B0A77AECEC196ACCC52973,
+      G: %Point{
+        x: 0xAA87CA22BE8B05378EB1C71EF320AD746E1D3B628BA79B9859F741E082542A385502F25DBF55296C3A545E3872760AB7,
+        y: 0x3617DE4A96262C6F5D9E98BF9292DC29F8F41DBD289A147CE9DA3113B5F0B8C00A60B1CE1D7E819D7A431D7C90EA0E5F
+      },
+      oid: @secp384r1Oid
+    })
+  end
+
   defp builtInByOid(@secp256k1Oid), do: secp256k1()
   defp builtInByOid(@prime256v1Oid), do: prime256v1()
+  defp builtInByOid(@secp384r1Oid), do: secp384r1()
   defp builtInByOid(_oid), do: nil
 end

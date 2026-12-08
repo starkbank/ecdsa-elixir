@@ -18,7 +18,7 @@ defmodule EllipticCurve.Ecdsa do
   Uses RFC 6979 deterministic nonces, low-S normalization, and hash truncation.
   """
   def sign(message, privateKey, options \\ []) do
-    %{hashfunc: hashfunc} = Enum.into(options, %{hashfunc: :sha256})
+    %{hashfunc: hashfunc} = Enum.into(options, %{hashfunc: defaultHashfunc(privateKey.curve)})
 
     curveData = privateKey.curve
     byteMessage = :crypto.hash(hashfunc, message)
@@ -71,7 +71,7 @@ defmodule EllipticCurve.Ecdsa do
   Includes public key on-curve validation and uses Shamir's trick for fast verification.
   """
   def verify?(message, signature, publicKey, options \\ []) do
-    %{hashfunc: hashfunc} = Enum.into(options, %{hashfunc: :sha256})
+    %{hashfunc: hashfunc} = Enum.into(options, %{hashfunc: defaultHashfunc(publicKey.curve)})
 
     curveData = publicKey.curve
     byteMessage = :crypto.hash(hashfunc, message)
@@ -102,4 +102,7 @@ defmodule EllipticCurve.Ecdsa do
         end
     end
   end
+
+  defp defaultHashfunc(%Curve{oid: [1, 3, 132, 0, 34]}), do: :sha384
+  defp defaultHashfunc(_curve), do: :sha256
 end
