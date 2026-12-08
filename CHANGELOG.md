@@ -14,6 +14,7 @@ Given a version number MAJOR.MINOR.PATCH, increment:
 
 ## [Unreleased]
 ### Added
+- secp384r1 (P-384) curve, signing and verifying with SHA-384 by default
 - hedged RFC 6979 nonces (deterministic derivation plus fresh random entropy) and low-S signatures when signing, with hash truncation for hashes larger than the curve order
 - signature recovery id (`Ecdsa.sign` sets it, bit 1 when R.x >= N) and the `recoveryByte` option of `Signature.fromBase64/fromDer` and `withRecoveryId` option of `toDer/toBase64`; the recovery byte is accepted only in 27..30
 - `KnownCurves.add/1` registers custom curves in `:persistent_term` after validating oid, generator on the curve, N*G at infinity and a unique name; `KnownCurves.getByOid/1` looks them up
@@ -21,6 +22,7 @@ Given a version number MAJOR.MINOR.PATCH, increment:
 - non-bang parsers (`fromBase64`, `fromDer`, `fromPem`, `fromString`) return `{:error, exception}` for any malformed input
 - minimum Erlang/OTP documented as 22.1 (`:crypto.mac/4`, `:persistent_term`)
 ### Changed
+- a hand-built `%Curve{}` carrying the secp384r1 OID now defaults to SHA-384 instead of SHA-256; pass `hashfunc: :sha256` to keep the previous default. Built-in OIDs (secp256k1, prime256v1, secp384r1) are refused by `KnownCurves.add/1`
 - fixed-length Montgomery ladder for secret scalars (nonces, private keys); GLV endomorphism on secp256k1 and Shamir's trick with Joint Sparse Form for verification
 - extended Euclid modular inverse, blinded with a random factor for the nonce and the ladder result
 - `getCurveByOid/1` is deprecated in favor of `getByOid/1`
