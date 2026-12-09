@@ -68,6 +68,54 @@ defmodule CurveTest do
     assert Ecdsa.verify?(message, signature, publicKey2)
   end
 
+  test "testCustomCurveSurvivesRegisteringProcessDeath" do
+    newCurve = %Curve{
+      name: :frp256v1Copy,
+      A: 0xF1FD178C0B3AD58F10126DE8CE42435B3961ADBCABC8CA6DE8FCF353D86E9C00,
+      B: 0xEE353FCA5428A9300D4ABA754A44C00FDFEC0C9AE4B1A1803075ED967B7BB73F,
+      P: 0xF1FD178C0B3AD58F10126DE8CE42435B3961ADBCABC8CA6DE8FCF353D86E9C03,
+      N: 0xF1FD178C0B3AD58F10126DE8CE42435B53DC67E140D2BF941FFDD459C6D655E1,
+      G: %Point{
+        x: 0xB6B3D4C356C139EB31183D4749D423958C27D2DCAF98B70164C97A2DD98F5CFF,
+        y: 0x6142E0F7C8B204911F9271F0F3ECEF8C2701C307E8E4C9E183115A1554062CFB
+      },
+      oid: [1, 2, 250, 1, 223, 101, 256, 99]
+    }
+
+    {pid, ref} = spawn_monitor(fn ->
+      KnownCurves.add(newCurve)
+      exit(:crash)
+    end)
+
+    assert_receive {:DOWN, ^ref, :process, ^pid, :crash}
+
+    publicKeyPem = PrivateKey.generate(nil, newCurve) |> PrivateKey.getPublicKey() |> PublicKey.toPem()
+
+    parsed = Task.async(fn -> PublicKey.fromPem(publicKeyPem) end) |> Task.await()
+
+    assert {:ok, %PublicKey{curve: %Curve{name: :frp256v1Copy}}} = parsed
+  end
+
+  test "testUnknownOidStillRaises" do
+    assert_raise RuntimeError, ~r/Unknown curve/, fn ->
+      KnownCurves.getByOid([1, 2, 3, 4, 5])
+    end
+  end
+
+  test "testCurveLookupStartsNoProcess" do
+    pems =
+      [:secp256k1, :prime256v1]
+      |> Enum.map(fn name -> PrivateKey.generate(nil, name) |> PrivateKey.getPublicKey() |> PublicKey.toPem() end)
+
+    results =
+      1..50
+      |> Enum.map(fn i -> Task.async(fn -> PublicKey.fromPem!(Enum.at(pems, rem(i, 2))) end) end)
+      |> Enum.map(&Task.await/1)
+
+    assert Enum.map(results, & &1.curve.name) |> Enum.uniq() |> Enum.sort() == [:prime256v1, :secp256k1]
+    assert Process.whereis(KnownCurves) == nil
+  end
+
   test "testUnsupportedCurve" do
     newCurve = %Curve{
       name: :brainpoolP256t1,

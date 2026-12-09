@@ -6,52 +6,28 @@ defmodule EllipticCurve.Curve.KnownCurves do
 
   alias EllipticCurve.{Curve, Point}
 
-  use Agent
-
-  def start_link(_opts \\ []) do
-    case Agent.start_link(fn -> initial_curves() end, name: __MODULE__) do
-      {:ok, pid} -> {:ok, pid}
-      {:error, {:already_started, pid}} -> {:ok, pid}
-    end
-  end
-
-  defp ensure_started do
-    case Process.whereis(__MODULE__) do
-      nil -> start_link()
-      _pid -> :ok
-    end
-  end
-
-  defp initial_curves do
-    s = secp256k1()
-    p = prime256v1()
-    %{
-      s.oid => s,
-      p.oid => p
-    }
-  end
+  @secp256k1Oid [1, 3, 132, 0, 10]
+  @prime256v1Oid [1, 2, 840, 10045, 3, 1, 7]
 
   @doc """
   Register a new curve (matching Python's curve.add()).
+
+  Custom curves live in `:persistent_term`, so they outlive the process that
+  registered them and lookups never go through a single process. Registering
+  an oid again overwrites the earlier curve and triggers a node-wide GC pass,
+  so register curves once at startup.
   """
   def add(curve) do
-    ensure_started()
     curve = Curve.withDerived(curve)
-    Agent.update(__MODULE__, fn curves ->
-      Map.put(curves, curve.oid, curve)
-    end)
+    :persistent_term.put({__MODULE__, curve.oid}, curve)
   end
 
   @doc """
   Look up a curve by its OID list (matching Python's curve.getByOid()).
   """
   def getByOid(oid) do
-    ensure_started()
-    Agent.get(__MODULE__, fn curves ->
-      Map.get(curves, oid)
-    end)
-    |> case do
-      nil -> raise "Unknown curve with oid #{inspect(oid)}"
+    case :persistent_term.get({__MODULE__, oid}, nil) do
+      nil -> builtInByOid(oid)
       curve -> curve
     end
   end
@@ -85,7 +61,7 @@ defmodule EllipticCurve.Curve.KnownCurves do
         x: 0x79BE667EF9DCBBAC55A06295CE870B07029BFCDB2DCE28D959F2815B16F81798,
         y: 0x483ADA7726A3C4655DA4FBFC0E1108A8FD17B448A68554199C47D08FFB10D4B8
       },
-      oid: [1, 3, 132, 0, 10],
+      oid: @secp256k1Oid,
       # GLV endomorphism phi((x,y)) = (beta*x, y), equivalent to lambda*P.
       # Basis vectors from Gauss reduction; used to split a 256-bit scalar k
       # into two ~128-bit scalars (k1, k2) with k = k1 + k2*lambda (mod N).
@@ -112,7 +88,11 @@ defmodule EllipticCurve.Curve.KnownCurves do
         x: 0x6B17D1F2E12C4247F8BCE6E563A440F277037D812DEB33A0F4A13945D898C296,
         y: 0x4FE342E2FE1A7F9B8EE7EB4A7C0F9E162BCE33576B315ECECBB6406837BF51F5
       },
-      oid: [1, 2, 840, 10045, 3, 1, 7]
+      oid: @prime256v1Oid
     })
   end
+
+  defp builtInByOid(@secp256k1Oid), do: secp256k1()
+  defp builtInByOid(@prime256v1Oid), do: prime256v1()
+  defp builtInByOid(oid), do: raise("Unknown curve with oid #{inspect(oid)}")
 end
