@@ -230,4 +230,31 @@ defmodule P384Test do
     assert Ecdsa.verify?("message", signature, pub)
     assert Ecdsa.verify?("message", signature, pub, hashfunc: :sha256)
   end
+
+  test "testLadderStepCountIsFixed" do
+    curve = KnownCurves.secp384r1()
+    n = curve."N"
+    scalars = [1, 2, :erlang.bsl(1, 256), :erlang.bsl(1, 383), n - 1] ++ Enum.map(1..8, fn _ -> IntegerUtils.between(1, n - 1) end)
+
+    counts =
+      for k <- scalars do
+        {_point, steps} = Math.ladder(curve."G", k, n, curve."A", curve."P")
+        steps
+      end
+
+    assert Enum.uniq(counts) == [Curve.nBitLength(curve) + 1]
+  end
+
+  test "testLadderMatchesOpenssl" do
+    curve = KnownCurves.secp384r1()
+    n = curve."N"
+
+    for k <- [1, 2, :erlang.bsl(1, 383), n - 1] ++ Enum.map(1..8, fn _ -> IntegerUtils.between(1, n - 1) end) do
+      {<<4, x::binary-size(48), y::binary-size(48)>>, _} = :crypto.generate_key(:ecdh, :secp384r1, <<k::384>>)
+      expected = %Point{x: :binary.decode_unsigned(x), y: :binary.decode_unsigned(y)}
+
+      assert Math.multiply(curve."G", k, n, curve."A", curve."P") == expected
+      assert PrivateKey.getPublicKey(PrivateKey.generate(k, curve)).point == expected
+    end
+  end
 end
