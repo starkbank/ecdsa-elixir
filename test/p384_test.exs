@@ -49,7 +49,7 @@ defmodule P384Test do
     assert signature.s <= div(KnownCurves.secp384r1()."N", 2)
     assert Ecdsa.verify?(message, signature, publicKey())
     <<first, rest::binary>> = message
-    changed = <<Bitwise.bxor(first, 1), rest::binary>>
+    changed = <<:erlang.bxor(first, 1), rest::binary>>
     refute Ecdsa.verify?(changed, signature, publicKey())
   end
 
