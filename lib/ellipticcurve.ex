@@ -7,7 +7,7 @@ defmodule EllipticCurve do
   - RFC 6979 deterministic nonces
   - Low-S signature normalization (BIP-62)
   - Public key on-curve validation
-  - Montgomery ladder scalar multiplication
+  - Fixed-length Montgomery ladder for secret scalars (fixed step count, not constant-time)
   - Hash truncation for oversized hashes
   - Fermat's little theorem for modular inverse
   - Shamir's trick for fast verification

@@ -51,7 +51,7 @@ defmodule EllipticCurve.Ecdsa do
   defp find_valid_rs(state, numberMessage, curveData, secret) do
     {randNum, newState} = IntegerUtils.rfc6979_next(state)
 
-    randSignPoint = Math.multiplyGenerator(curveData, randNum)
+    randSignPoint = Math.multiply(curveData."G", randNum, curveData."N", curveData."A", curveData."P")
     r = IntegerUtils.modulo(randSignPoint.x, curveData."N")
     s = IntegerUtils.modulo(
       (numberMessage + r * secret) * Math.inv(randNum, curveData."N"),

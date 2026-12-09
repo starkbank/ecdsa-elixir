@@ -491,3 +491,98 @@ defmodule Prime256v1SecurityTest do
     refute Ecdsa.verify?(message, sig, PrivateKey.getPublicKey(p256Key))
   end
 end
+
+defmodule FixedLadderTest do
+  use ExUnit.Case
+
+  alias EllipticCurve.{Curve, Ecdsa, Math, Point, PrivateKey}
+  alias EllipticCurve.Curve.KnownCurves
+  alias EllipticCurve.Utils.Integer, as: IntegerUtils
+
+  @curves [KnownCurves.secp256k1(), KnownCurves.prime256v1()]
+
+  defp edgeScalars(curve) do
+    n = curve."N"
+    [1, 2, 3, Bitwise.bsl(1, 128), Bitwise.bsl(1, 255), n - 2, n - 1]
+  end
+
+  defp randomScalars(curve) do
+    Enum.map(1..10, fn _ -> IntegerUtils.between(1, curve."N" - 1) end)
+  end
+
+  defp steps(curve, point, k) do
+    {_point, steps} = Math.ladder(point, k, curve."N", curve."A", curve."P")
+    steps
+  end
+
+  # Reference k*G from OpenSSL through :crypto, independent of this library.
+  defp opensslMultiplyGenerator(curve, k) do
+    {<<4, x::binary-size(32), y::binary-size(32)>>, _} =
+      :crypto.generate_key(:ecdh, curve.name, <<k::256>>)
+
+    %Point{x: :binary.decode_unsigned(x), y: :binary.decode_unsigned(y)}
+  end
+
+  defp ladderMultiply(curve, point, k) do
+    Math.multiply(point, k, curve."N", curve."A", curve."P")
+  end
+
+  test "testLadderStepCountIsFixed" do
+    for curve <- @curves do
+      expected = Curve.nBitLength(curve) + 1
+      counts = for k <- edgeScalars(curve) ++ randomScalars(curve), do: steps(curve, curve."G", k)
+
+      assert Enum.uniq(counts) == [expected]
+    end
+  end
+
+  test "testLadderStepCountIsFixedForVariableBase" do
+    for curve <- @curves do
+      base = ladderMultiply(curve, curve."G", IntegerUtils.between(1, curve."N" - 1))
+      counts = for k <- edgeScalars(curve), do: steps(curve, base, k)
+
+      assert Enum.uniq(counts) == [Curve.nBitLength(curve) + 1]
+    end
+  end
+
+  test "testLadderMatchesOpenssl" do
+    for curve <- @curves, k <- edgeScalars(curve) ++ randomScalars(curve) do
+      assert ladderMultiply(curve, curve."G", k) == opensslMultiplyGenerator(curve, k)
+    end
+  end
+
+  test "testLadderMatchesShamirForVariableBase" do
+    for curve <- @curves, k <- edgeScalars(curve) ++ randomScalars(curve) do
+      base = ladderMultiply(curve, curve."G", IntegerUtils.between(1, curve."N" - 1))
+      shamir = Math.multiplyAndAdd(base, k, curve."G", 0, curve)
+
+      assert ladderMultiply(curve, base, k) == shamir
+    end
+  end
+
+  test "testLadderReducesScalarModN" do
+    for curve <- @curves do
+      n = curve."N"
+
+      assert ladderMultiply(curve, curve."G", n + 1) == ladderMultiply(curve, curve."G", 1)
+      assert ladderMultiply(curve, curve."G", -1) == ladderMultiply(curve, curve."G", n - 1)
+    end
+  end
+
+  test "testLadderZeroScalarIsInfinity" do
+    for curve <- @curves, k <- [0, curve."N", 2 * curve."N"] do
+      assert Point.isAtInfinity?(ladderMultiply(curve, curve."G", k))
+    end
+  end
+
+  test "testSignaturesVerifyOnBothCurves" do
+    for curve <- @curves, _ <- 1..10 do
+      privateKey = PrivateKey.generate(nil, curve)
+      publicKey = PrivateKey.getPublicKey(privateKey)
+      signature = Ecdsa.sign("ladder", privateKey)
+
+      assert Ecdsa.verify?("ladder", signature, publicKey)
+      refute Ecdsa.verify?("ladder?", signature, publicKey)
+    end
+  end
+end

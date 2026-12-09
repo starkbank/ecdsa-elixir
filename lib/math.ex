@@ -70,7 +70,8 @@ defmodule EllipticCurve.Math do
   end
 
   @doc """
-  Fast way to multiply point and scalar in elliptic curves
+  Multiply a point by a scalar with a fixed-length Montgomery ladder. Use it
+  for every secret scalar (nonces and private keys).
 
   - `p` [Point]: First Point to multiply
   - `n` [integer]: Scalar to multiply
@@ -79,10 +80,17 @@ defmodule EllipticCurve.Math do
   - `cP` [integer]: Prime number in the module
   """
   def multiply(p, n, cN, cA, cP) do
+    {point, _steps} = ladder(p, n, cN, cA, cP)
+    fromJacobian(point, cP)
+  end
+
+  @doc false
+  # Returns the Jacobian result and the number of ladder steps it took, so
+  # tests can check that the step count does not depend on the scalar.
+  def ladder(p, n, cN, cA, cP) do
     p
     |> toJacobian()
     |> jacobianMultiply(n, cN, cA, cP)
-    |> fromJacobian(cP)
   end
 
   @doc """
@@ -116,106 +124,6 @@ defmodule EllipticCurve.Math do
   def multiplyAndAdd(p1, n1, p2, n2, %EllipticCurve.Curve{} = curve) do
     glvMultiplyAndAdd(p1, n1, p2, n2, curve)
     |> fromJacobian(curve."P")
-  end
-
-  @doc """
-  Fast scalar multiplication n*G using a precomputed affine table of
-  powers-of-two multiples of G and the width-2 NAF of n. Every non-zero
-  NAF digit triggers one mixed add and zero doublings, trading the ~256
-  doublings of a windowed method for ~86 adds on average -- a large net
-  reduction in field multiplications for 256-bit scalars.
-  """
-  def multiplyGenerator(curve, n) do
-    cN = curve."N"
-    n = if n < 0 or n >= cN, do: IntegerUtils.modulo(n, cN), else: n
-
-    if n == 0 do
-      %Point{x: 0, y: 0, z: 0}
-    else
-      cA = curve."A"
-      cP = curve."P"
-      table = generatorPowersTable(curve)
-
-      %Point{x: 0, y: 0, z: 1}
-      |> naf_loop(n, 0, table, cA, cP)
-      |> fromJacobian(cP)
-    end
-  end
-
-  # Width-2 NAF: at each step, if k is odd, extract signed digit
-  # 2 - (k & 3) in {-1, +1}, subtract from k, then shift right.
-  defp naf_loop(r, 0, _i, _table, _cA, _cP), do: r
-
-  defp naf_loop(r, k, i, table, cA, cP) do
-    {r, k} =
-      if (k &&& 1) == 1 do
-        digit = 2 - (k &&& 3)
-        g = elem(table, i)
-
-        g_signed =
-          if digit == 1 do
-            g
-          else
-            %Point{x: g.x, y: cP - g.y, z: 1}
-          end
-
-        {jacobianAdd(r, g_signed, cA, cP), k - digit}
-      else
-        {r, k}
-      end
-
-    naf_loop(r, k >>> 1, i + 1, table, cA, cP)
-  end
-
-  defp generatorPowersTable(curve) do
-    key = {__MODULE__, :generator_table, curve.name}
-
-    case :persistent_term.get(key, :undefined) do
-      :undefined ->
-        table = buildGeneratorPowersTable(curve)
-        :persistent_term.put(key, table)
-        table
-
-      table ->
-        table
-    end
-  end
-
-  # Build [G, 2G, 4G, ..., 2^nBitLength * G] in affine (z=1) form, so each
-  # add in multiplyGenerator hits the mixed-add fast path.
-  defp buildGeneratorPowersTable(curve) do
-    cA = curve."A"
-    cP = curve."P"
-    nBitLen = EllipticCurve.Curve.nBitLength(curve)
-    current = %Point{x: curve."G".x, y: curve."G".y, z: 1}
-
-    # NAF of an nBitLength-bit scalar can be up to nBitLength+1 digits.
-    entries =
-      Enum.reduce(0..(nBitLen - 1), [current], fn _, [prev | _] = acc ->
-        [double_to_affine(prev, cA, cP) | acc]
-      end)
-
-    entries
-    |> Enum.reverse()
-    |> List.to_tuple()
-  end
-
-  defp double_to_affine(p, cA, cP) do
-    doubled = jacobianDouble(p, cA, cP)
-
-    if doubled.y == 0 do
-      doubled
-    else
-      zInv = inv(doubled.z, cP)
-      zInv2 = IntegerUtils.modulo(zInv * zInv, cP)
-      zInv3 = IntegerUtils.modulo(zInv2 * zInv, cP)
-
-      %Point{
-        x: IntegerUtils.modulo(doubled.x * zInv2, cP),
-        y: IntegerUtils.modulo(doubled.y * zInv3, cP),
-        z: 1
-      }
-    end
   end
 
   @doc """
@@ -357,45 +265,47 @@ defmodule EllipticCurve.Math do
     end
   end
 
-  # Montgomery ladder: constant-time scalar multiplication
+  # Montgomery ladder over a fixed bit_length(cN) + 1 steps. The scalar is
+  # padded with cN (twice when needed) so its top bit is always set at
+  # bit_length(cN): leading-zero steps would otherwise be free because of the
+  # infinity shortcuts, and the step count would leak the bit length of a
+  # secret nonce (Minerva, CVE-2019-15809). Each step does one add and one
+  # double whatever the bit. BEAM bignum arithmetic is not constant-time, so
+  # this removes the scalar-length leak, not every timing difference.
   defp jacobianMultiply(%Point{y: 0}, _n, _cN, _cA, _cP) do
-    %Point{x: 0, y: 0, z: 1}
+    {%Point{x: 0, y: 0, z: 1}, 0}
   end
 
-  defp jacobianMultiply(_p, 0, _cN, _cA, _cP) do
-    %Point{x: 0, y: 0, z: 1}
-  end
+  defp jacobianMultiply(p, n, cN, cA, cP) do
+    case IntegerUtils.modulo(n, cN) do
+      0 ->
+        {%Point{x: 0, y: 0, z: 1}, 0}
 
-  defp jacobianMultiply(p, n, cN, _cA, _cP) when n < 0 or n >= cN do
-    n = IntegerUtils.modulo(n, cN)
+      k ->
+        topBit = IntegerUtils.bit_length(cN)
+        r0 = %Point{x: 0, y: 0, z: 1}
+        r1 = %Point{x: p.x, y: p.y, z: p.z}
 
-    if n == 0 do
-      %Point{x: 0, y: 0, z: 1}
-    else
-      jacobianMultiply(p, n, cN, _cA, _cP)
+        montgomery_loop(r0, r1, topBit, padScalar(k, cN, topBit), 0, cA, cP)
     end
   end
 
-  defp jacobianMultiply(p, n, _cN, cA, cP) do
-    bitLen = IntegerUtils.bit_length(n)
+  # k < cN < 2^topBit, so one or two additions of cN land k in
+  # [2^topBit, 2^(topBit + 1)) without changing k*P.
+  defp padScalar(k, cN, topBit) when k >>> topBit == 0, do: padScalar(k + cN, cN, topBit)
+  defp padScalar(k, _cN, _topBit), do: k
 
-    r0 = %Point{x: 0, y: 0, z: 1}
-    r1 = %Point{x: p.x, y: p.y, z: p.z}
+  defp montgomery_loop(r0, _r1, i, _k, steps, _cA, _cP) when i < 0, do: {r0, steps}
 
-    montgomery_loop(r0, r1, bitLen - 1, n, cA, cP)
-  end
-
-  defp montgomery_loop(r0, _r1, i, _n, _cA, _cP) when i < 0, do: r0
-
-  defp montgomery_loop(r0, r1, i, n, cA, cP) do
-    if (n >>> i &&& 1) == 0 do
+  defp montgomery_loop(r0, r1, i, k, steps, cA, cP) do
+    if (k >>> i &&& 1) == 0 do
       new_r1 = jacobianAdd(r0, r1, cA, cP)
       new_r0 = jacobianDouble(r0, cA, cP)
-      montgomery_loop(new_r0, new_r1, i - 1, n, cA, cP)
+      montgomery_loop(new_r0, new_r1, i - 1, k, steps + 1, cA, cP)
     else
       new_r0 = jacobianAdd(r0, r1, cA, cP)
       new_r1 = jacobianDouble(r1, cA, cP)
-      montgomery_loop(new_r0, new_r1, i - 1, n, cA, cP)
+      montgomery_loop(new_r0, new_r1, i - 1, k, steps + 1, cA, cP)
     end
   end
 
