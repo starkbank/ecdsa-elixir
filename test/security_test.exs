@@ -503,7 +503,7 @@ defmodule FixedLadderTest do
 
   defp edgeScalars(curve) do
     n = curve."N"
-    [1, 2, 3, Bitwise.bsl(1, 128), Bitwise.bsl(1, 255), n - 2, n - 1]
+    [1, 2, 3, :erlang.bsl(1, 128), :erlang.bsl(1, 255), n - 2, n - 1]
   end
 
   defp randomScalars(curve) do

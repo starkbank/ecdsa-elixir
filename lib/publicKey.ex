@@ -160,12 +160,13 @@ defmodule EllipticCurve.PublicKey do
   def fromCompressed(string, curve \\ :secp256k1) do
     curve = resolve_curve(curve)
     parityTag = String.slice(string, 0, 2)
-    xHex = String.slice(string, 2..-1//1)
 
     if parityTag not in [@evenTag, @oddTag] do
       raise "Compressed string should start with 02 or 03"
     end
 
+    # binary_part/3 instead of a stepped range (2..-1//1), which needs Elixir 1.12.
+    xHex = binary_part(string, 2, byte_size(string) - 2)
     x = String.to_integer(xHex, 16)
     y = Curve.y(curve, x, parityTag == @evenTag)
 

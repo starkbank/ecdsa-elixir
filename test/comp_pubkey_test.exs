@@ -40,4 +40,12 @@ defmodule CompPubKeyTest do
     publicKeyCompressed = PublicKey.toCompressed(publicKey)
     assert publicKeyCompressed == "0318ed2e1ec629e2d3dae7be1103d4f911c24e0c80e70038f5eb5548245c475f50"
   end
+
+  test "testFromCompressedRejectsBadPrefix" do
+    for publicKeyCompressed <- ["", "0", "0452972572d465d016d4c501887b8df303eee3ed602c056b1eb09260dfa0da0ab2"] do
+      assert_raise RuntimeError, ~r/should start with 02 or 03/, fn ->
+        PublicKey.fromCompressed(publicKeyCompressed)
+      end
+    end
+  end
 end
