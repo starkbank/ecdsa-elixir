@@ -29,17 +29,25 @@ end
 
 ### Curves
 
-We currently support `secp256k1` and `prime256v1` (P-256), but you can add more curves to the project. You just need to use the `KnownCurves.add/1` function.
+We currently support these curves, each signing and verifying with the default hash below when no `:hashfunc` option is given (an explicit `:hashfunc` always wins):
+
+| Curve | Default hash |
+| ----- | ------------ |
+| `secp256k1` | SHA-256 |
+| `prime256v1` (P-256) | SHA-256 |
+| `secp384r1` (P-384) | SHA-384 |
+
+You can add more curves to the project. You just need to use the `KnownCurves.add/1` function.
 
 ### Speed
 
-We ran a test on Elixir 1.20.4 on an Apple M5 Mac. The libraries were run 100 times and the averages displayed below were obtained:
+We ran a test on Elixir 1.20.4 on an Apple M5 Mac, with secp256k1 keys. The libraries were run 100 times and the averages displayed below were obtained:
 
 | Library            | sign          | verify  |
 | ------------------ |:-------------:| -------:|
 | starkbank_ecdsa    |     1.6ms     |  0.7ms  |
 
-Performance is driven by Jacobian coordinates, a fixed-length Montgomery ladder for secret scalars (signing and public key derivation), a mixed affine+Jacobian addition fast path, curve-specific shortcuts in point doubling (A=0 for secp256k1, A=-3 for prime256v1), the secp256k1 GLV endomorphism to split 256-bit scalars into two ~128-bit halves for a 4-scalar simultaneous multi-exponentiation during verification, Shamir's trick with Joint Sparse Form as the fallback path for curves without an efficient endomorphism, and the extended Euclidean algorithm for modular inversion.
+Performance is driven by Jacobian coordinates, a fixed-length Montgomery ladder for secret scalars (signing and public key derivation), a mixed affine+Jacobian addition fast path, curve-specific shortcuts in point doubling (A=0 for secp256k1, A=-3 for prime256v1 and secp384r1), the secp256k1 GLV endomorphism to split 256-bit scalars into two ~128-bit halves for a 4-scalar simultaneous multi-exponentiation during verification, Shamir's trick with Joint Sparse Form as the fallback path for curves without an efficient endomorphism, and the extended Euclidean algorithm for modular inversion.
 
 ### Sample Code
 
@@ -48,12 +56,9 @@ How to sign a json message for [Stark Bank]:
 ```elixir
 alias EllipticCurve.{Ecdsa, PrivateKey, Signature}
 
-# Generate privateKey from PEM string
-{:ok, privateKey} = PrivateKey.fromPem("-----BEGIN EC PRIVATE KEY-----
-MHQCAQEEIODvZuS34wFbt0X53+P5EnSj6tMjfVK01dD1dgDH02RzoAcGBSuBBAAK
-oUQDQgAE/nvHu/SQQaos9TUljQsUuKI15Zr5SabPrbwtbfT/408rkVVzq8vAisbB
-RmpeRREXj5aog/Mq8RrdYy75W9q/Ig==
------END EC PRIVATE KEY-----")
+# Read the private key you registered with Stark Bank from its PEM file
+{:ok, privateKeyPem} = File.read("privateKey.pem")
+{:ok, privateKey} = PrivateKey.fromPem(privateKeyPem)
 
 # Create message from json (using external Jason package: https://hexdocs.pm/jason/Jason.html)
 message = Jason.encode!(%{
