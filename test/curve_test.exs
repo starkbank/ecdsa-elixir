@@ -35,6 +35,17 @@ defmodule CurveTest do
     assert Ecdsa.verify?(message, signature, publicKey2)
   end
 
+  test "testAddRefusesBuiltInOid" do
+    forged = %{KnownCurves.secp256k1() | B: 5}
+
+    assert_raise RuntimeError, ~r/built in/, fn -> KnownCurves.add(forged) end
+    assert %{B: 7} = KnownCurves.getByOid([1, 3, 132, 0, 10])
+  end
+
+  test "testUnknownOidRaises" do
+    assert_raise RuntimeError, ~r/Unknown curve/, fn -> KnownCurves.getByOid([1, 2, 3]) end
+  end
+
   test "testAddNewCurve" do
     newCurve = %Curve{
       name: :frp256v1,

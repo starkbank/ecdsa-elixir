@@ -15,10 +15,13 @@ defmodule EllipticCurve.Curve.KnownCurves do
   Custom curves live in `:persistent_term`, so they outlive the process that
   registered them and lookups never go through a single process. Registering
   an oid again overwrites the earlier curve and triggers a node-wide GC pass,
-  so register curves once at startup.
+  so register curves once at startup. A built-in curve's oid is refused:
+  a registration must never change the parameters every key on the node is
+  parsed with.
   """
   def add(curve) do
     curve = Curve.withDerived(curve)
+    if builtInByOid(curve.oid), do: raise("Curve oid #{inspect(curve.oid)} is built in and cannot be replaced")
     :persistent_term.put({__MODULE__, curve.oid}, curve)
   end
 
@@ -26,10 +29,9 @@ defmodule EllipticCurve.Curve.KnownCurves do
   Look up a curve by its OID list (matching Python's curve.getByOid()).
   """
   def getByOid(oid) do
-    case :persistent_term.get({__MODULE__, oid}, nil) do
-      nil -> builtInByOid(oid)
-      curve -> curve
-    end
+    builtInByOid(oid) ||
+      :persistent_term.get({__MODULE__, oid}, nil) ||
+      raise("Unknown curve with oid #{inspect(oid)}")
   end
 
   def getCurveByOid(oid) do
@@ -94,5 +96,5 @@ defmodule EllipticCurve.Curve.KnownCurves do
 
   defp builtInByOid(@secp256k1Oid), do: secp256k1()
   defp builtInByOid(@prime256v1Oid), do: prime256v1()
-  defp builtInByOid(oid), do: raise("Unknown curve with oid #{inspect(oid)}")
+  defp builtInByOid(_oid), do: nil
 end
