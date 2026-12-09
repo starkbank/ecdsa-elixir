@@ -53,13 +53,7 @@ defmodule EllipticCurve.Signature do
   def fromDer!(der, opts \\ []) do
     recoveryByte = Keyword.get(opts, :recoveryByte, false)
 
-    {recoveryId, der} =
-      if recoveryByte do
-        <<firstByte, rest::binary>> = der
-        {firstByte - 27, rest}
-      else
-        {nil, der}
-      end
+    {recoveryId, der} = splitRecoveryByte(der, recoveryByte)
 
     {rs, firstEmpty} = Der.removeSequence(der)
 
@@ -98,9 +92,19 @@ defmodule EllipticCurve.Signature do
     ])
 
     if withRecoveryId do
-      <<27 + signature.recoveryId>> <> encodedSequence
+      <<27 + recoveryId!(signature)>> <> encodedSequence
     else
       encodedSequence
     end
   end
+
+  defp splitRecoveryByte(der, recoveryByte) when recoveryByte in [nil, false], do: {nil, der}
+  defp splitRecoveryByte(<<firstByte, rest::binary>>, _recoveryByte), do: {firstByte - 27, rest}
+  defp splitRecoveryByte(_der, _recoveryByte), do: raise("missing recovery byte before DER signature")
+
+  defp recoveryId!(%Signature{recoveryId: nil}) do
+    raise "signature has no recoveryId: parse it with recoveryByte: true or create it with Ecdsa.sign"
+  end
+
+  defp recoveryId!(%Signature{recoveryId: recoveryId}), do: recoveryId
 end

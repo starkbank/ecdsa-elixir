@@ -31,4 +31,44 @@ defmodule SignatureWithRecoveryIdTest do
     assert signature1.s == signature2.s
     assert signature1.recoveryId == signature2.recoveryId
   end
+
+  test "testEmptyDerWithRecoveryByteReturnsError" do
+    assert {:error, %RuntimeError{message: "missing recovery byte" <> _}} = Signature.fromDer(<<>>, recoveryByte: true)
+  end
+
+  test "testEmptyBase64WithRecoveryByteReturnsError" do
+    assert {:error, %RuntimeError{message: "missing recovery byte" <> _}} = Signature.fromBase64("", recoveryByte: true)
+  end
+
+  test "testEmptyDerWithRecoveryByteRaises" do
+    assert_raise RuntimeError, ~r/missing recovery byte/, fn ->
+      Signature.fromDer!(<<>>, recoveryByte: true)
+    end
+
+    assert_raise RuntimeError, ~r/missing recovery byte/, fn ->
+      Signature.fromBase64!("", recoveryByte: true)
+    end
+  end
+
+  test "testToDerWithoutRecoveryIdRaises" do
+    signature = Ecdsa.sign("This is a text message", PrivateKey.generate())
+    {:ok, parsed} = signature |> Signature.toDer() |> Signature.fromDer()
+
+    assert parsed.recoveryId == nil
+
+    assert_raise RuntimeError, ~r/signature has no recoveryId/, fn ->
+      Signature.toDer(parsed, withRecoveryId: true)
+    end
+
+    assert_raise RuntimeError, ~r/signature has no recoveryId/, fn ->
+      Signature.toBase64(parsed, withRecoveryId: true)
+    end
+  end
+
+  test "testToDerWithoutRecoveryIdFlagIgnoresMissingId" do
+    signature = Ecdsa.sign("This is a text message", PrivateKey.generate())
+    {:ok, parsed} = signature |> Signature.toDer() |> Signature.fromDer()
+
+    assert Signature.toDer(parsed) == Signature.toDer(signature)
+  end
 end
