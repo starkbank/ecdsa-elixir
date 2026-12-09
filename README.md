@@ -56,12 +56,9 @@ How to sign a json message for [Stark Bank]:
 ```elixir
 alias EllipticCurve.{Ecdsa, PrivateKey, Signature}
 
-# Generate privateKey from PEM string
-{:ok, privateKey} = PrivateKey.fromPem("-----BEGIN EC PRIVATE KEY-----
-MHQCAQEEIODvZuS34wFbt0X53+P5EnSj6tMjfVK01dD1dgDH02RzoAcGBSuBBAAK
-oUQDQgAE/nvHu/SQQaos9TUljQsUuKI15Zr5SabPrbwtbfT/408rkVVzq8vAisbB
-RmpeRREXj5aog/Mq8RrdYy75W9q/Ig==
------END EC PRIVATE KEY-----")
+# Read the private key you registered with Stark Bank from its PEM file
+{:ok, privateKeyPem} = File.read("privateKey.pem")
+{:ok, privateKey} = PrivateKey.fromPem(privateKeyPem)
 
 # Create message from json (using external Jason package: https://hexdocs.pm/jason/Jason.html)
 message = Jason.encode!(%{
