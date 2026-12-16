@@ -253,38 +253,38 @@ defmodule EdgeCaseMessageTest do
     %{privateKey: privateKey, publicKey: publicKey}
   end
 
-  defp sign_and_verify(message, privateKey, publicKey) do
+  defp signAndVerify(message, privateKey, publicKey) do
     sig = Ecdsa.sign(message, privateKey)
     assert Ecdsa.verify?(message, sig, publicKey)
     refute Ecdsa.verify?(message <> "x", sig, publicKey)
   end
 
   test "testEmptyMessage", %{privateKey: pk, publicKey: pub} do
-    sign_and_verify("", pk, pub)
+    signAndVerify("", pk, pub)
   end
 
   test "testSingleCharMessage", %{privateKey: pk, publicKey: pub} do
-    sign_and_verify("a", pk, pub)
+    signAndVerify("a", pk, pub)
   end
 
   test "testUnicodeMessage", %{privateKey: pk, publicKey: pub} do
-    sign_and_verify("\u00e9\u00e8\u00ea\u00eb", pk, pub)
+    signAndVerify("\u00e9\u00e8\u00ea\u00eb", pk, pub)
   end
 
   test "testEmojiMessage", %{privateKey: pk, publicKey: pub} do
-    sign_and_verify("\u{1F512}\u{1F511}", pk, pub)
+    signAndVerify("\u{1F512}\u{1F511}", pk, pub)
   end
 
   test "testNullByteMessage", %{privateKey: pk, publicKey: pub} do
-    sign_and_verify("before\x00after", pk, pub)
+    signAndVerify("before\x00after", pk, pub)
   end
 
   test "testLongMessage", %{privateKey: pk, publicKey: pub} do
-    sign_and_verify(String.duplicate("a", 10000), pk, pub)
+    signAndVerify(String.duplicate("a", 10000), pk, pub)
   end
 
   test "testNewlinesAndWhitespace", %{privateKey: pk, publicKey: pub} do
-    sign_and_verify("  line1\n\tline2\r\n  ", pk, pub)
+    signAndVerify("  line1\n\tline2\r\n  ", pk, pub)
   end
 end
 
@@ -510,9 +510,41 @@ defmodule FixedLadderTest do
     Enum.map(1..10, fn _ -> IntegerUtils.between(1, curve."N" - 1) end)
   end
 
+  # The ladder is private, so count its steps through local-call tracing of
+  # jacobianDouble: every step doubles exactly once, whatever the scalar bit.
   defp steps(curve, point, k) do
-    {_point, steps} = Math.ladder(point, k, curve."N", curve."A", curve."P")
-    steps
+    Code.ensure_loaded(Math)
+    tracer = spawn_link(fn -> countTraceCalls(0) end)
+
+    :erlang.trace_pattern({Math, :jacobianDouble, 3}, true, [:local])
+    :erlang.trace(self(), true, [:call, {:tracer, tracer}])
+
+    try do
+      Math.multiply(point, k, curve."N", curve."A", curve."P")
+    after
+      :erlang.trace(self(), false, [:call])
+      :erlang.trace_pattern({Math, :jacobianDouble, 3}, false, [:local])
+    end
+
+    # Trace messages are delivered asynchronously; wait until all have arrived.
+    ref = :erlang.trace_delivered(self())
+
+    receive do
+      {:trace_delivered, _, ^ref} -> :ok
+    end
+
+    send(tracer, {:count, self()})
+
+    receive do
+      {:count, count} -> count
+    end
+  end
+
+  defp countTraceCalls(count) do
+    receive do
+      {:trace, _pid, :call, _mfa} -> countTraceCalls(count + 1)
+      {:count, caller} -> send(caller, {:count, count})
+    end
   end
 
   # Reference k*G from OpenSSL through :crypto, independent of this library.

@@ -30,9 +30,9 @@ defmodule EllipticCurve.Utils.Integer do
   Modular exponentiation: base^exp mod m
   Uses Erlang's built-in :crypto.mod_pow for efficiency.
   """
-  def mod_pow(_base, _exp, 1), do: 0
+  def modPow(_base, _exp, 1), do: 0
 
-  def mod_pow(base, exp, m) do
+  def modPow(base, exp, m) do
     base_val = modulo(base, m)
     base_bytes = if base_val == 0, do: <<0>>, else: :binary.encode_unsigned(base_val)
     exp_bytes = if exp == 0, do: <<0>>, else: :binary.encode_unsigned(exp)
@@ -44,16 +44,16 @@ defmodule EllipticCurve.Utils.Integer do
   @doc """
   Return integer bit length (number of bits needed to represent the integer).
   """
-  def bit_length(0), do: 0
+  def bitLength(0), do: 0
 
-  def bit_length(n) when n > 0 do
-    do_bit_length(n, 0)
+  def bitLength(n) when n > 0 do
+    doBitLength(n, 0)
   end
 
-  defp do_bit_length(0, acc), do: acc
+  defp doBitLength(0, acc), do: acc
 
-  defp do_bit_length(n, acc) do
-    do_bit_length(n >>> 1, acc + 1)
+  defp doBitLength(n, acc) do
+    doBitLength(n >>> 1, acc + 1)
   end
 
   def between(minimum, maximum) when minimum < maximum do
@@ -79,7 +79,16 @@ defmodule EllipticCurve.Utils.Integer do
   against RNG failures.
   Returns the HMAC-DRBG state {k, v} and parameters needed to generate candidates.
   """
-  def rfc6979_init(hashBytes, secret, curve, hashfunc) do
+  def rfc6979Init(hashBytes, secret, curve, hashfunc) do
+    extraEntropy = :crypto.strong_rand_bytes(div(EllipticCurve.Curve.nBitLength(curve) + 7, 8))
+
+    rfc6979Init(hashBytes, secret, curve, hashfunc, extraEntropy)
+  end
+
+  @doc false
+  # Public only so tests can pin the DRBG to the RFC 6979 vectors with empty
+  # extra entropy; callers use rfc6979Init/4, which draws fresh entropy.
+  def rfc6979Init(hashBytes, secret, curve, hashfunc, extraEntropy) do
     orderBitLen = EllipticCurve.Curve.nBitLength(curve)
     orderByteLen = div(orderBitLen + 7, 8)
 
@@ -89,8 +98,6 @@ defmodule EllipticCurve.Utils.Integer do
     hashReduced = modulo(numberFromByteString(hashBytes, orderBitLen), curve."N")
     hashHex = Integer.to_string(hashReduced, 16) |> String.pad_leading(orderByteLen * 2, "0")
     hashOctets = Base.decode16!(hashHex, case: :mixed)
-
-    extraEntropy = :crypto.strong_rand_bytes(orderByteLen)
 
     hLen = byte_size(:crypto.hash(hashfunc, <<>>))
     v = :binary.copy(<<1>>, hLen)
@@ -108,25 +115,33 @@ defmodule EllipticCurve.Utils.Integer do
   Get next valid k from RFC 6979 HMAC-DRBG state.
   Returns {k_value, new_state}.
   """
-  def rfc6979_next({k, v, orderBitLen, n, hashfunc}) do
-    {t, v} = collect_bits(k, v, orderBitLen, hashfunc, <<>>)
+  def rfc6979Next({k, v, orderBitLen, n, hashfunc}) do
+    {t, v} = collectBits(k, v, orderBitLen, hashfunc, <<>>)
     candidate = numberFromByteString(t, orderBitLen)
 
     if candidate >= 1 and candidate <= n - 1 do
       {candidate, {k, v, orderBitLen, n, hashfunc}}
     else
-      k = :crypto.mac(:hmac, hashfunc, k, v <> <<0>>)
-      v = :crypto.mac(:hmac, hashfunc, k, v)
-      rfc6979_next({k, v, orderBitLen, n, hashfunc})
+      rfc6979Next(rfc6979Advance({k, v, orderBitLen, n, hashfunc}))
     end
   end
 
-  defp collect_bits(k, v, orderBitLen, hashfunc, t) when bit_size(t) < orderBitLen do
+  @doc """
+  Step the state past a rejected candidate (RFC 6979 3.2 h.3): K = HMAC_K(V || 0x00), V = HMAC_K(V).
+  """
+  def rfc6979Advance({k, v, orderBitLen, n, hashfunc}) do
+    k = :crypto.mac(:hmac, hashfunc, k, v <> <<0>>)
     v = :crypto.mac(:hmac, hashfunc, k, v)
-    collect_bits(k, v, orderBitLen, hashfunc, t <> v)
+
+    {k, v, orderBitLen, n, hashfunc}
   end
 
-  defp collect_bits(_k, v, _orderBitLen, _hashfunc, t) do
+  defp collectBits(k, v, orderBitLen, hashfunc, t) when bit_size(t) < orderBitLen do
+    v = :crypto.mac(:hmac, hashfunc, k, v)
+    collectBits(k, v, orderBitLen, hashfunc, t <> v)
+  end
+
+  defp collectBits(_k, v, _orderBitLen, _hashfunc, t) do
     {t, v}
   end
 

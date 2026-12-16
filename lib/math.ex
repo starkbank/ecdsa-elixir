@@ -4,68 +4,81 @@ defmodule EllipticCurve.Math do
   alias EllipticCurve.Utils.Integer, as: IntegerUtils
   alias EllipticCurve.Point
 
-  use Bitwise
+  import Bitwise
 
   @doc """
   Tonelli-Shanks algorithm for modular square root. Works for all odd primes.
+  Raises when `value` is not a quadratic residue: without that check the
+  Tonelli loop never terminates, and the p = 3 (mod 4) shortcut returns a
+  value that is not a root.
   """
-  def modularSquareRoot(value, _prime) when value == 0, do: 0
-
   def modularSquareRoot(value, prime) when prime == 2, do: IntegerUtils.modulo(value, 2)
 
   def modularSquareRoot(value, prime) do
+    reduced = IntegerUtils.modulo(value, prime)
+
+    cond do
+      reduced == 0 -> 0
+      IntegerUtils.modPow(reduced, div(prime - 1, 2), prime) != 1 -> raise "value is not a quadratic residue"
+      true -> squareRootOfResidue(reduced, prime)
+    end
+  end
+
+  defp squareRootOfResidue(value, prime) do
     # Factor out powers of 2: prime - 1 = Q * 2^S
-    {q, s} = factor_twos(prime - 1, 0)
+    {q, s} = factorTwos(prime - 1, 0)
 
     if s == 1 do
       # prime = 3 (mod 4) - fast path
-      IntegerUtils.mod_pow(value, div(prime + 1, 4), prime)
+      IntegerUtils.modPow(value, div(prime + 1, 4), prime)
     else
       # Find a quadratic non-residue z
-      z = find_non_residue(2, prime)
+      z = findNonResidue(2, prime)
 
       m = s
-      c = IntegerUtils.mod_pow(z, q, prime)
-      t = IntegerUtils.mod_pow(value, q, prime)
-      r = IntegerUtils.mod_pow(value, div(q + 1, 2), prime)
+      c = IntegerUtils.modPow(z, q, prime)
+      t = IntegerUtils.modPow(value, q, prime)
+      r = IntegerUtils.modPow(value, div(q + 1, 2), prime)
 
-      tonelli_loop(m, c, t, r, prime)
+      tonelliLoop(m, c, t, r, prime)
     end
   end
 
-  defp factor_twos(q, s) when rem(q, 2) == 0, do: factor_twos(div(q, 2), s + 1)
-  defp factor_twos(q, s), do: {q, s}
+  defp factorTwos(q, s) when rem(q, 2) == 0, do: factorTwos(div(q, 2), s + 1)
+  defp factorTwos(q, s), do: {q, s}
 
-  defp find_non_residue(z, prime) do
-    if IntegerUtils.mod_pow(z, div(prime - 1, 2), prime) == prime - 1 do
+  defp findNonResidue(z, prime) do
+    if IntegerUtils.modPow(z, div(prime - 1, 2), prime) == prime - 1 do
       z
     else
-      find_non_residue(z + 1, prime)
+      findNonResidue(z + 1, prime)
     end
   end
 
-  defp tonelli_loop(m, c, t, r, prime) do
+  defp tonelliLoop(_m, _c, 0, _r, _prime), do: raise("value is not a quadratic residue")
+
+  defp tonelliLoop(m, c, t, r, prime) do
     if t == 1 do
       r
     else
       # Find the least i such that t^(2^i) = 1 (mod prime)
-      i = find_least_i(IntegerUtils.modulo(t * t, prime), 1, prime)
+      i = findLeastI(IntegerUtils.modulo(t * t, prime), 1, prime)
 
-      b = IntegerUtils.mod_pow(c, 1 <<< (m - i - 1), prime)
+      b = IntegerUtils.modPow(c, 1 <<< (m - i - 1), prime)
       new_m = i
       new_c = IntegerUtils.modulo(b * b, prime)
       new_t = IntegerUtils.modulo(t * new_c, prime)
       new_r = IntegerUtils.modulo(r * b, prime)
 
-      tonelli_loop(new_m, new_c, new_t, new_r, prime)
+      tonelliLoop(new_m, new_c, new_t, new_r, prime)
     end
   end
 
-  defp find_least_i(temp, i, prime) do
+  defp findLeastI(temp, i, prime) do
     if temp == 1 do
       i
     else
-      find_least_i(IntegerUtils.modulo(temp * temp, prime), i + 1, prime)
+      findLeastI(IntegerUtils.modulo(temp * temp, prime), i + 1, prime)
     end
   end
 
@@ -80,14 +93,12 @@ defmodule EllipticCurve.Math do
   - `cP` [integer]: Prime number in the module
   """
   def multiply(p, n, cN, cA, cP) do
-    {point, _steps} = ladder(p, n, cN, cA, cP)
-    fromJacobian(point, cP)
+    p
+    |> ladder(n, cN, cA, cP)
+    |> fromJacobian(cP, &blindedInv/2)
   end
 
-  @doc false
-  # Returns the Jacobian result and the number of ladder steps it took, so
-  # tests can check that the step count does not depend on the scalar.
-  def ladder(p, n, cN, cA, cP) do
+  defp ladder(p, n, cN, cA, cP) do
     p
     |> toJacobian()
     |> jacobianMultiply(n, cN, cA, cP)
@@ -133,10 +144,21 @@ defmodule EllipticCurve.Math do
   def inv(0, _n), do: 0
 
   def inv(x, n) do
-    mod_inverse(x, n)
+    modInverse(x, n)
   end
 
-  defp mod_inverse(x, n) do
+  @doc """
+  Modular inverse of a secret value, as inv(x*b) * b for a random b in
+  [1, n - 1]. The variable-time extended Euclid then runs on x*b, which is
+  independent of x. `n` must be prime.
+  """
+  def blindedInv(x, n) do
+    b = IntegerUtils.between(1, n - 1)
+
+    IntegerUtils.modulo(inv(IntegerUtils.modulo(x * b, n), n) * b, n)
+  end
+
+  defp modInverse(x, n) do
     x = rem(x, n)
     x = if x < 0, do: x + n, else: x
 
@@ -144,7 +166,7 @@ defmodule EllipticCurve.Math do
       raise ArgumentError, "0 has no modular inverse"
     end
 
-    {g, s, _t} = extended_gcd(x, n)
+    {g, s, _t} = extendedGcd(x, n)
 
     if g != 1 do
       raise ArgumentError, "no modular inverse"
@@ -153,10 +175,10 @@ defmodule EllipticCurve.Math do
     rem(s + n, n)
   end
 
-  defp extended_gcd(0, b), do: {b, 0, 1}
+  defp extendedGcd(0, b), do: {b, 0, 1}
 
-  defp extended_gcd(a, b) do
-    {g, s, t} = extended_gcd(rem(b, a), a)
+  defp extendedGcd(a, b) do
+    {g, s, t} = extendedGcd(rem(b, a), a)
     {g, t - div(b, a) * s, s}
   end
 
@@ -167,12 +189,14 @@ defmodule EllipticCurve.Math do
 
   # Convert point back from Jacobian coordinates
   # Guard: handle point at infinity
-  defp fromJacobian(%Point{y: 0}, _cP) do
+  defp fromJacobian(p, cP, invFun \\ &inv/2)
+
+  defp fromJacobian(%Point{y: 0}, _cP, _invFun) do
     %Point{x: 0, y: 0, z: 0}
   end
 
-  defp fromJacobian(p, cP) do
-    z = inv(p.z, cP)
+  defp fromJacobian(p, cP, invFun) do
+    z = invFun.(p.z, cP)
     z2 = IntegerUtils.modulo(z * z, cP)
     z3 = IntegerUtils.modulo(z2 * z, cP)
 
@@ -265,28 +289,28 @@ defmodule EllipticCurve.Math do
     end
   end
 
-  # Montgomery ladder over a fixed bit_length(cN) + 1 steps. The scalar is
+  # Montgomery ladder over a fixed bitLength(cN) + 1 steps. The scalar is
   # padded with cN (twice when needed) so its top bit is always set at
-  # bit_length(cN): leading-zero steps would otherwise be free because of the
+  # bitLength(cN): leading-zero steps would otherwise be free because of the
   # infinity shortcuts, and the step count would leak the bit length of a
   # secret nonce (Minerva, CVE-2019-15809). Each step does one add and one
   # double whatever the bit. BEAM bignum arithmetic is not constant-time, so
   # this removes the scalar-length leak, not every timing difference.
   defp jacobianMultiply(%Point{y: 0}, _n, _cN, _cA, _cP) do
-    {%Point{x: 0, y: 0, z: 1}, 0}
+    %Point{x: 0, y: 0, z: 1}
   end
 
   defp jacobianMultiply(p, n, cN, cA, cP) do
     case IntegerUtils.modulo(n, cN) do
       0 ->
-        {%Point{x: 0, y: 0, z: 1}, 0}
+        %Point{x: 0, y: 0, z: 1}
 
       k ->
-        topBit = IntegerUtils.bit_length(cN)
+        topBit = IntegerUtils.bitLength(cN)
         r0 = %Point{x: 0, y: 0, z: 1}
         r1 = %Point{x: p.x, y: p.y, z: p.z}
 
-        montgomery_loop(r0, r1, topBit, padScalar(k, cN, topBit), 0, cA, cP)
+        montgomeryLoop(r0, r1, topBit, padScalar(k, cN, topBit), cA, cP)
     end
   end
 
@@ -295,17 +319,17 @@ defmodule EllipticCurve.Math do
   defp padScalar(k, cN, topBit) when k >>> topBit == 0, do: padScalar(k + cN, cN, topBit)
   defp padScalar(k, _cN, _topBit), do: k
 
-  defp montgomery_loop(r0, _r1, i, _k, steps, _cA, _cP) when i < 0, do: {r0, steps}
+  defp montgomeryLoop(r0, _r1, i, _k, _cA, _cP) when i < 0, do: r0
 
-  defp montgomery_loop(r0, r1, i, k, steps, cA, cP) do
+  defp montgomeryLoop(r0, r1, i, k, cA, cP) do
     if (k >>> i &&& 1) == 0 do
-      new_r1 = jacobianAdd(r0, r1, cA, cP)
-      new_r0 = jacobianDouble(r0, cA, cP)
-      montgomery_loop(new_r0, new_r1, i - 1, k, steps + 1, cA, cP)
+      newR1 = jacobianAdd(r0, r1, cA, cP)
+      newR0 = jacobianDouble(r0, cA, cP)
+      montgomeryLoop(newR0, newR1, i - 1, k, cA, cP)
     else
-      new_r0 = jacobianAdd(r0, r1, cA, cP)
-      new_r1 = jacobianDouble(r1, cA, cP)
-      montgomery_loop(new_r0, new_r1, i - 1, k, steps + 1, cA, cP)
+      newR0 = jacobianAdd(r0, r1, cA, cP)
+      newR1 = jacobianDouble(r1, cA, cP)
+      montgomeryLoop(newR0, newR1, i - 1, k, cA, cP)
     end
   end
 
@@ -337,36 +361,36 @@ defmodule EllipticCurve.Math do
       digits = jsfDigits(n1, n2)
       r = %Point{x: 0, y: 0, z: 1}
 
-      jsf_shamir_loop(r, digits, addTable, cA, cP)
+      jsfShamirLoop(r, digits, addTable, cA, cP)
     end
   end
 
   defp neg(%Point{y: 0} = p, _cP), do: p
   defp neg(p, cP), do: %Point{x: p.x, y: cP - p.y, z: p.z}
 
-  defp jsf_shamir_loop(r, [], _addTable, _cA, _cP), do: r
+  defp jsfShamirLoop(r, [], _addTable, _cA, _cP), do: r
 
-  defp jsf_shamir_loop(r, [{0, 0} | rest], addTable, cA, cP) do
+  defp jsfShamirLoop(r, [{0, 0} | rest], addTable, cA, cP) do
     r = jacobianDouble(r, cA, cP)
-    jsf_shamir_loop(r, rest, addTable, cA, cP)
+    jsfShamirLoop(r, rest, addTable, cA, cP)
   end
 
-  defp jsf_shamir_loop(r, [{u0, u1} | rest], addTable, cA, cP) do
+  defp jsfShamirLoop(r, [{u0, u1} | rest], addTable, cA, cP) do
     r = jacobianDouble(r, cA, cP)
     r = jacobianAdd(r, Map.fetch!(addTable, {u0, u1}), cA, cP)
-    jsf_shamir_loop(r, rest, addTable, cA, cP)
+    jsfShamirLoop(r, rest, addTable, cA, cP)
   end
 
   # Joint Sparse Form of (k0, k1): list of signed-digit pairs (u0, u1) in
   # {-1, 0, 1}, ordered MSB-first. At most one of any two consecutive pairs
   # is non-zero, giving density ~1/2 instead of ~3/4 from raw binary.
   defp jsfDigits(k0, k1) do
-    do_jsf(k0, k1, 0, 0, [])
+    doJsf(k0, k1, 0, 0, [])
   end
 
-  defp do_jsf(k0, k1, d0, d1, acc) when k0 + d0 == 0 and k1 + d1 == 0, do: acc
+  defp doJsf(k0, k1, d0, d1, acc) when k0 + d0 == 0 and k1 + d1 == 0, do: acc
 
-  defp do_jsf(k0, k1, d0, d1, acc) do
+  defp doJsf(k0, k1, d0, d1, acc) do
     a0 = k0 + d0
     a1 = k1 + d1
 
@@ -389,7 +413,7 @@ defmodule EllipticCurve.Math do
     new_d0 = if 2 * d0 == 1 + u0, do: 1 - d0, else: d0
     new_d1 = if 2 * d1 == 1 + u1, do: 1 - d1, else: d1
 
-    do_jsf(k0 >>> 1, k1 >>> 1, new_d0, new_d1, [{u0, u1} | acc])
+    doJsf(k0 >>> 1, k1 >>> 1, new_d0, new_d1, [{u0, u1} | acc])
   end
 
   # Compute n1*p1 + n2*p2 using the GLV endomorphism. Splits each 256-bit
@@ -422,15 +446,15 @@ defmodule EllipticCurve.Math do
     # Precompute table[idx] = sum of bases[i] selected by bits of idx.
     table = buildGlvTable(bases, cA, cP)
 
-    maxLen = scalars |> Enum.map(&IntegerUtils.bit_length/1) |> Enum.max()
+    maxLen = scalars |> Enum.map(&IntegerUtils.bitLength/1) |> Enum.max()
     [s0, s1, s2, s3] = scalars
 
-    glv_loop(%Point{x: 0, y: 0, z: 1}, maxLen - 1, s0, s1, s2, s3, table, cA, cP)
+    glvLoop(%Point{x: 0, y: 0, z: 1}, maxLen - 1, s0, s1, s2, s3, table, cA, cP)
   end
 
-  defp glv_loop(r, bit, _s0, _s1, _s2, _s3, _table, _cA, _cP) when bit < 0, do: r
+  defp glvLoop(r, bit, _s0, _s1, _s2, _s3, _table, _cA, _cP) when bit < 0, do: r
 
-  defp glv_loop(r, bit, s0, s1, s2, s3, table, cA, cP) do
+  defp glvLoop(r, bit, s0, s1, s2, s3, table, cA, cP) do
     r = jacobianDouble(r, cA, cP)
 
     idx =
@@ -446,7 +470,7 @@ defmodule EllipticCurve.Math do
         jacobianAdd(r, elem(table, idx), cA, cP)
       end
 
-    glv_loop(r, bit - 1, s0, s1, s2, s3, table, cA, cP)
+    glvLoop(r, bit - 1, s0, s1, s2, s3, table, cA, cP)
   end
 
   # If scalar is negative, negate it and the corresponding base point.
@@ -468,14 +492,14 @@ defmodule EllipticCurve.Math do
   # the 4-bit selector. table[0] = infinity; table[idx] extends a smaller
   # subset by one base, keeping the construction at 15 adds total.
   defp buildGlvTable(bases, cA, cP) do
-    bases_tuple = List.to_tuple(bases)
+    basesTuple = List.to_tuple(bases)
     zero = %Point{x: 0, y: 0, z: 1}
 
     Enum.reduce(1..15, {zero}, fn idx, acc ->
       low = idx &&& -idx
-      i = IntegerUtils.bit_length(low) - 1
-      prev = elem(acc, Bitwise.bxor(idx, low))
-      Tuple.append(acc, jacobianAdd(prev, elem(bases_tuple, i), cA, cP))
+      i = IntegerUtils.bitLength(low) - 1
+      prev = elem(acc, bxor(idx, low))
+      Tuple.append(acc, jacobianAdd(prev, elem(basesTuple, i), cA, cP))
     end)
   end
 

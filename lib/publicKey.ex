@@ -5,7 +5,7 @@ defmodule EllipticCurve.PublicKey do
   """
 
   alias __MODULE__, as: PublicKey
-  alias EllipticCurve.Utils.{Der, BinaryAscii}
+  alias EllipticCurve.Utils.{Der, BinaryAscii, Parse}
   alias EllipticCurve.{Point, Curve, Math}
 
   defstruct [:point, :curve]
@@ -74,9 +74,7 @@ defmodule EllipticCurve.PublicKey do
   Converts a public key in pem format into decoded struct format.
   """
   def fromPem(pem) do
-    {:ok, fromPem!(pem)}
-  rescue
-    e in RuntimeError -> {:error, e}
+    Parse.run(fn -> fromPem!(pem) end)
   end
 
   def fromPem!(pem) do
@@ -86,9 +84,7 @@ defmodule EllipticCurve.PublicKey do
   end
 
   def fromDer(der) do
-    {:ok, fromDer!(der)}
-  rescue
-    e in RuntimeError -> {:error, e}
+    Parse.run(fn -> fromDer!(der) end)
   end
 
   def fromDer!(der) do
@@ -108,7 +104,7 @@ defmodule EllipticCurve.PublicKey do
       raise "trailing junk after DER public key objects: #{BinaryAscii.hexFromBinary(empty)}"
     end
 
-    curve = Curve.KnownCurves.getCurveByOid(oidCurve)
+    curve = Curve.KnownCurves.getByOid(oidCurve)
 
     {pointString, empty} = Der.removeBitString(pointBitString)
 
@@ -122,14 +118,12 @@ defmodule EllipticCurve.PublicKey do
 
   @doc false
   def fromString(string, curve \\ :secp256k1, validatePoint \\ true) do
-    {:ok, fromString!(string, curve, validatePoint)}
-  rescue
-    e in RuntimeError -> {:error, e}
+    Parse.run(fn -> fromString!(string, curve, validatePoint) end)
   end
 
   @doc false
   def fromString!(string, curve \\ :secp256k1, validatePoint \\ true) do
-    curve = resolve_curve(curve)
+    curve = resolveCurve(curve)
     baseLength = Curve.getLength(curve)
 
     xs = binary_part(string, 0, baseLength)
@@ -158,7 +152,7 @@ defmodule EllipticCurve.PublicKey do
   Recover a public key from a compressed hex string.
   """
   def fromCompressed(string, curve \\ :secp256k1) do
-    curve = resolve_curve(curve)
+    curve = resolveCurve(curve)
     parityTag = String.slice(string, 0, 2)
 
     if parityTag not in [@evenTag, @oddTag] do
@@ -168,11 +162,20 @@ defmodule EllipticCurve.PublicKey do
     # binary_part/3 instead of a stepped range (2..-1//1), which needs Elixir 1.12.
     xHex = binary_part(string, 2, byte_size(string) - 2)
     x = String.to_integer(xHex, 16)
-    y = Curve.y(curve, x, parityTag == @evenTag)
 
-    %PublicKey{point: %Point{x: x, y: y}, curve: curve}
+    if x < 0 or x >= curve."P" do
+      raise "Compressed x is out of range for curve #{curve.name}"
+    end
+
+    point = %Point{x: x, y: Curve.y(curve, x, parityTag == @evenTag)}
+
+    if not Curve.contains?(curve, point) do
+      raise "Compressed point is not valid for curve #{curve.name}"
+    end
+
+    %PublicKey{point: point, curve: curve}
   end
 
-  defp resolve_curve(%Curve{} = curve), do: Curve.withDerived(curve)
-  defp resolve_curve(name), do: Curve.KnownCurves.getCurveByName(name)
+  defp resolveCurve(%Curve{} = curve), do: Curve.withDerived(curve)
+  defp resolveCurve(name), do: Curve.KnownCurves.getCurveByName(name)
 end

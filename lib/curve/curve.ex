@@ -29,14 +29,14 @@ defmodule EllipticCurve.Curve do
   def withDerived(%__MODULE__{nBitLength: nbl} = curve) when is_integer(nbl), do: curve
 
   def withDerived(%__MODULE__{} = curve) do
-    %{curve | nBitLength: IntegerUtils.bit_length(curve."N")}
+    %{curve | nBitLength: IntegerUtils.bitLength(curve."N")}
   end
 
   @doc """
   Returns the cached bit length of N, computing it on demand if missing.
   """
   def nBitLength(%__MODULE__{nBitLength: nbl}) when is_integer(nbl), do: nbl
-  def nBitLength(%__MODULE__{N: n}), do: IntegerUtils.bit_length(n)
+  def nBitLength(%__MODULE__{N: n}), do: IntegerUtils.bitLength(n)
 
   @doc """
   Verifies if the point `p` is on the curve using the elliptic curve equation:
@@ -66,7 +66,7 @@ defmodule EllipticCurve.Curve do
   """
   def y(curve, x, isEven) do
     ySquared = IntegerUtils.modulo(
-      IntegerUtils.mod_pow(x, 3, curve."P") + curve."A" * x + curve."B",
+      IntegerUtils.modPow(x, 3, curve."P") + curve."A" * x + curve."B",
       curve."P"
     )
 

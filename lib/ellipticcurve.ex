@@ -4,12 +4,12 @@ defmodule EllipticCurve do
   sign and verify messages using the Elliptic Curve Digital Signature Algorithm (ECDSA).
 
   Security features:
-  - RFC 6979 deterministic nonces
-  - Low-S signature normalization (BIP-62)
+  - Hedged RFC 6979 nonces (deterministic derivation plus fresh random entropy)
+  - Low-S signature normalization when signing (verification accepts both S values)
   - Public key on-curve validation
   - Fixed-length Montgomery ladder for secret scalars (fixed step count, not constant-time)
   - Hash truncation for oversized hashes
-  - Fermat's little theorem for modular inverse
+  - Extended Euclid for modular inverse (blinded for secret values)
   - Shamir's trick for fast verification
   - Tonelli-Shanks for modular square root
 

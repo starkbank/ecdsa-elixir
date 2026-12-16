@@ -5,10 +5,11 @@ defmodule Ellipticcurve.MixProject do
     [
       app: :starkbank_ecdsa,
       name: :starkbank_ecdsa,
-      version: "2.0.0",
+      version: "1.1.0",
       homepage_url: "https://starkbank.com",
       source_url: "https://github.com/starkbank/ecdsa-elixir",
       description: description(),
+      # Elixir 1.9 or newer on Erlang/OTP 22.1 or newer (:crypto.mac/4, :persistent_term).
       elixir: "~> 1.9",
       start_permanent: Mix.env() == :prod,
       deps: deps(),

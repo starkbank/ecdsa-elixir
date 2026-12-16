@@ -10,12 +10,12 @@ defmodule EllipticCurve.Ecdsa do
   alias EllipticCurve.Utils.Integer, as: IntegerUtils
   alias EllipticCurve.{Point, Signature, Math, Curve}
 
-  use Bitwise
+  import Bitwise
 
   @doc """
   Generates a message signature based on a private key.
 
-  Uses RFC 6979 deterministic nonces, low-S normalization, and hash truncation.
+  Uses hedged RFC 6979 nonces (deterministic derivation plus fresh random entropy), low-S normalization, and hash truncation.
   """
   def sign(message, privateKey, options \\ []) do
     %{hashfunc: hashfunc} = Enum.into(options, %{hashfunc: :sha256})
@@ -24,23 +24,17 @@ defmodule EllipticCurve.Ecdsa do
     byteMessage = :crypto.hash(hashfunc, message)
     numberMessage = IntegerUtils.numberFromByteString(byteMessage, Curve.nBitLength(curveData))
 
-    state = IntegerUtils.rfc6979_init(byteMessage, privateKey.secret, curveData, hashfunc)
+    state = IntegerUtils.rfc6979Init(byteMessage, privateKey.secret, curveData, hashfunc)
 
-    {r, s, randSignPoint} = find_valid_rs(state, numberMessage, curveData, privateKey.secret)
+    {r, s, randSignPoint} = findValidRs(state, numberMessage, curveData, privateKey.secret)
 
-    recoveryId = Bitwise.band(randSignPoint.y, 1)
+    # Bit 0 is the parity of R.y, bit 1 says R.x overflowed the order (r = x - N).
+    recoveryId = band(randSignPoint.y, 1) + if(randSignPoint.x >= curveData."N", do: 2, else: 0)
 
-    recoveryId =
-      if randSignPoint.y > curveData."N" do
-        recoveryId + 2
-      else
-        recoveryId
-      end
-
-    # Low-S normalization
+    # Low-S normalization; negating s negates R, which flips the parity of R.y.
     {s, recoveryId} =
       if s > div(curveData."N", 2) do
-        {curveData."N" - s, Bitwise.bxor(recoveryId, 1)}
+        {curveData."N" - s, bxor(recoveryId, 1)}
       else
         {s, recoveryId}
       end
@@ -48,18 +42,18 @@ defmodule EllipticCurve.Ecdsa do
     %Signature{r: r, s: s, recoveryId: recoveryId}
   end
 
-  defp find_valid_rs(state, numberMessage, curveData, secret) do
-    {randNum, newState} = IntegerUtils.rfc6979_next(state)
+  defp findValidRs(state, numberMessage, curveData, secret) do
+    {randNum, newState} = IntegerUtils.rfc6979Next(state)
 
     randSignPoint = Math.multiply(curveData."G", randNum, curveData."N", curveData."A", curveData."P")
     r = IntegerUtils.modulo(randSignPoint.x, curveData."N")
     s = IntegerUtils.modulo(
-      (numberMessage + r * secret) * Math.inv(randNum, curveData."N"),
+      (numberMessage + r * secret) * Math.blindedInv(randNum, curveData."N"),
       curveData."N"
     )
 
     if r == 0 or s == 0 do
-      find_valid_rs(newState, numberMessage, curveData, secret)
+      findValidRs(IntegerUtils.rfc6979Advance(newState), numberMessage, curveData, secret)
     else
       {r, s, randSignPoint}
     end

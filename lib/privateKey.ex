@@ -6,7 +6,7 @@ defmodule EllipticCurve.PrivateKey do
 
   alias __MODULE__, as: PrivateKey
   alias EllipticCurve.Utils.Integer, as: IntegerUtils
-  alias EllipticCurve.Utils.{Der, BinaryAscii}
+  alias EllipticCurve.Utils.{Der, BinaryAscii, Parse}
   alias EllipticCurve.{PublicKey, Curve, Math}
 
   defstruct [:secret, :curve]
@@ -24,7 +24,7 @@ defmodule EllipticCurve.PrivateKey do
   def generate(secret \\ nil, curve \\ :secp256k1)
 
   def generate(secret, curve) when is_nil(secret) do
-    resolved = resolve_curve(curve)
+    resolved = resolveCurve(curve)
 
     generate(
       IntegerUtils.between(1, resolved."N" - 1),
@@ -42,7 +42,7 @@ defmodule EllipticCurve.PrivateKey do
   def generate(secret, curve) do
     %PrivateKey{
       secret: secret,
-      curve: resolve_curve(curve)
+      curve: resolveCurve(curve)
     }
   end
 
@@ -98,9 +98,7 @@ defmodule EllipticCurve.PrivateKey do
   Converts a private key in pem format into decoded struct format.
   """
   def fromPem(pem) do
-    {:ok, fromPem!(pem)}
-  rescue
-    e in RuntimeError -> {:error, e}
+    Parse.run(fn -> fromPem!(pem) end)
   end
 
   def fromPem!(pem) do
@@ -111,39 +109,37 @@ defmodule EllipticCurve.PrivateKey do
   end
 
   def fromDer(der) do
-    {:ok, fromDer!(der)}
-  rescue
-    e in RuntimeError -> {:error, e}
+    Parse.run(fn -> fromDer!(der) end)
   end
 
   def fromDer!(der) do
     {bytes1, empty} = Der.removeSequence(der)
 
     if byte_size(empty) != 0 do
-      throw("trailing junk after DER private key: #{BinaryAscii.hexFromBinary(empty)}")
+      raise("trailing junk after DER private key: #{BinaryAscii.hexFromBinary(empty)}")
     end
 
     {one, bytes2} = Der.removeInteger(bytes1)
 
     if one != 1 do
-      throw("expected '1' at start of DER private key, got #{one}")
+      raise("expected '1' at start of DER private key, got #{one}")
     end
 
     {privateKeyString, bytes3} = Der.removeOctetString(bytes2)
     {tag, curveOidString, _bytes4} = Der.removeConstructed(bytes3)
 
     if tag != 0 do
-      throw("expected tag 0 in DER private key, got #{tag}")
+      raise("expected tag 0 in DER private key, got #{tag}")
     end
 
     {oidCurve, empty} = Der.removeObject(curveOidString)
 
     if byte_size(empty) != 0 do
-      throw("trailing junk after DER private key curve_oid: #{BinaryAscii.hexFromBinary(empty)}")
+      raise("trailing junk after DER private key curve_oid: #{BinaryAscii.hexFromBinary(empty)}")
     end
 
     privateKeyStringLength = byte_size(privateKeyString)
-    curve = Curve.KnownCurves.getCurveByOid(oidCurve)
+    curve = Curve.KnownCurves.getByOid(oidCurve)
     curveLength = Curve.getLength(curve)
 
     if privateKeyStringLength < curveLength do
@@ -156,19 +152,17 @@ defmodule EllipticCurve.PrivateKey do
 
   @doc false
   def fromString(string, curve \\ :secp256k1) do
-    {:ok, fromString!(string, curve)}
-  rescue
-    e in RuntimeError -> {:error, e}
+    Parse.run(fn -> fromString!(string, curve) end)
   end
 
   @doc false
   def fromString!(string, curve \\ :secp256k1) do
     %PrivateKey{
       secret: BinaryAscii.numberFromString(string),
-      curve: resolve_curve(curve)
+      curve: resolveCurve(curve)
     }
   end
 
-  defp resolve_curve(%Curve{} = curve), do: Curve.withDerived(curve)
-  defp resolve_curve(name), do: Curve.KnownCurves.getCurveByName(name)
+  defp resolveCurve(%Curve{} = curve), do: Curve.withDerived(curve)
+  defp resolveCurve(name), do: Curve.KnownCurves.getCurveByName(name)
 end

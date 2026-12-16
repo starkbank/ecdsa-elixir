@@ -2,18 +2,18 @@
 
 ### Overview
 
-This is an Elixir 1.9+ translation of [Stark Bank]'s ecdsa-python. It is compatible with OpenSSL and uses elegant math such as Jacobian Coordinates to speed up the ECDSA on pure Elixir.
+This is an Elixir 1.9+ translation of [Stark Bank]'s ecdsa-python. It is compatible with OpenSSL and uses elegant math such as Jacobian Coordinates to speed up the ECDSA on pure Elixir. It requires Erlang/OTP 22.1 or newer (`:crypto.mac/4`) and Elixir 1.9 or newer.
 
 ### Security
 
 starkbank-ecdsa includes the following security features:
 
-- **RFC 6979 deterministic nonces**: Eliminates the catastrophic risk of nonce reuse that leaks private keys
-- **Low-S signature normalization**: Prevents signature malleability (BIP-62)
+- **Hedged RFC 6979 nonces**: RFC 6979 derivation with fresh random entropy mixed in, which eliminates the catastrophic risk of nonce reuse that leaks private keys and keeps protecting against RNG failures
+- **Low-S signature normalization**: signing always emits low-S signatures; verification accepts both S values
 - **Public key on-curve validation**: Blocks invalid-curve attacks during verification
 - **Fixed-length Montgomery ladder for secret scalars**: nonces and private keys are padded so every multiplication runs the same number of ladder steps, whatever the scalar (Minerva, CVE-2019-15809). BEAM bignum arithmetic is not constant-time, so this removes the scalar-length leak, not every timing difference
 - **Hash truncation**: Correctly handles hash functions larger than the curve order (e.g. SHA-512 with secp256k1)
-- **Extended Euclidean modular inverse**: Faster than Fermat's little theorem for 256-bit operands
+- **Extended Euclid modular inverse**: Faster than Fermat's little theorem for 256-bit operands; blinded with a random factor wherever the operand is secret (nonces and the final Jacobian conversion of a secret scalar multiplication)
 
 ### Installation
 

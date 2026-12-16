@@ -4,7 +4,7 @@ defmodule EllipticCurve.Curve.KnownCurves do
   Supports dynamic curve registration via add/1 and lookup via getByOid/1.
   """
 
-  alias EllipticCurve.{Curve, Point}
+  alias EllipticCurve.{Curve, Math, Point}
 
   @secp256k1Oid [1, 3, 132, 0, 10]
   @prime256v1Oid [1, 2, 840, 10045, 3, 1, 7]
@@ -14,14 +14,15 @@ defmodule EllipticCurve.Curve.KnownCurves do
 
   Custom curves live in `:persistent_term`, so they outlive the process that
   registered them and lookups never go through a single process. Registering
-  an oid again overwrites the earlier curve and triggers a node-wide GC pass,
-  so register curves once at startup. A built-in curve's oid is refused:
-  a registration must never change the parameters every key on the node is
-  parsed with.
+  an oid triggers a node-wide GC pass, so register curves once at startup.
+  A built-in curve's oid is refused: a registration must never change the
+  parameters every key on the node is parsed with. A curve is refused too when
+  its oid is missing, G is not on the curve, N*G is not the point at infinity,
+  or its name is already taken by a built-in or registered curve.
   """
   def add(curve) do
     curve = Curve.withDerived(curve)
-    if builtInByOid(curve.oid), do: raise("Curve oid #{inspect(curve.oid)} is built in and cannot be replaced")
+    validate!(curve)
     :persistent_term.put({__MODULE__, curve.oid}, curve)
   end
 
@@ -34,6 +35,7 @@ defmodule EllipticCurve.Curve.KnownCurves do
       raise("Unknown curve with oid #{inspect(oid)}")
   end
 
+  @deprecated "Use getByOid/1"
   def getCurveByOid(oid) do
     getByOid(oid)
   end
@@ -92,6 +94,28 @@ defmodule EllipticCurve.Curve.KnownCurves do
       },
       oid: @prime256v1Oid
     })
+  end
+
+  defp validate!(curve) do
+    if not is_list(curve.oid) or curve.oid == [], do: raise("Curve oid is missing")
+    if builtInByOid(curve.oid), do: raise("Curve oid #{inspect(curve.oid)} is built in and cannot be replaced")
+    if nameTaken?(curve.name), do: raise("Curve name #{inspect(curve.name)} is already registered")
+    if not Curve.contains?(curve, curve."G"), do: raise("Curve generator is not on the curve")
+    if not orderMatchesGenerator?(curve), do: raise("Curve generator times N is not the point at infinity")
+  end
+
+  defp nameTaken?(name) do
+    registered = for {{__MODULE__, _oid}, %Curve{name: taken}} <- :persistent_term.get(), do: taken
+
+    Enum.any?([:secp256k1, :prime256v1] ++ registered, &(to_string(&1) == to_string(name)))
+  end
+
+  # Math.multiply reduces its scalar mod N, so N*G is checked as (N-1)*G == -G.
+  defp orderMatchesGenerator?(curve) do
+    g = curve."G"
+    point = Math.multiply(g, curve."N" - 1, curve."N", curve."A", curve."P")
+
+    point.x == g.x and point.y == rem(curve."P" - g.y, curve."P")
   end
 
   defp builtInByOid(@secp256k1Oid), do: secp256k1()

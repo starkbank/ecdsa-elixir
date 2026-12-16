@@ -12,7 +12,7 @@ defmodule EllipticCurve.Signature do
   """
 
   alias __MODULE__, as: Signature
-  alias EllipticCurve.Utils.{Der, Base64, BinaryAscii}
+  alias EllipticCurve.Utils.{Der, Base64, BinaryAscii, Parse}
 
   @doc """
   Holds signature data. Is usually extracted from base64 strings.
@@ -28,9 +28,7 @@ defmodule EllipticCurve.Signature do
   Converts a base 64 signature into the decoded struct format
   """
   def fromBase64(base64String, opts \\ []) do
-    {:ok, fromBase64!(base64String, opts)}
-  rescue
-    e in RuntimeError -> {:error, e}
+    Parse.run(fn -> fromBase64!(base64String, opts) end)
   end
 
   def fromBase64!(base64String, opts \\ []) do
@@ -45,9 +43,7 @@ defmodule EllipticCurve.Signature do
   Converts a der signature (raw binary) into the decoded struct format
   """
   def fromDer(der, opts \\ []) do
-    {:ok, fromDer!(der, opts)}
-  rescue
-    e in RuntimeError -> {:error, e}
+    Parse.run(fn -> fromDer!(der, opts) end)
   end
 
   def fromDer!(der, opts \\ []) do
@@ -99,7 +95,13 @@ defmodule EllipticCurve.Signature do
   end
 
   defp splitRecoveryByte(der, recoveryByte) when recoveryByte in [nil, false], do: {nil, der}
-  defp splitRecoveryByte(<<firstByte, rest::binary>>, _recoveryByte), do: {firstByte - 27, rest}
+
+  defp splitRecoveryByte(<<firstByte, rest::binary>>, _recoveryByte) when firstByte in 27..30,
+    do: {firstByte - 27, rest}
+
+  defp splitRecoveryByte(<<firstByte, _rest::binary>>, _recoveryByte),
+    do: raise("recovery byte must be in 27..30, got #{firstByte}")
+
   defp splitRecoveryByte(_der, _recoveryByte), do: raise("missing recovery byte before DER signature")
 
   defp recoveryId!(%Signature{recoveryId: nil}) do
