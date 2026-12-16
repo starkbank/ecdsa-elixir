@@ -159,11 +159,11 @@ defmodule P384Test do
       signature = Ecdsa.sign("message", key)
       z = IntegerUtils.numberFromByteString(:crypto.hash(:sha384, "message"))
       k = IntegerUtils.modulo(Math.inv(signature.s, n) * (z + signature.r * key.secret), n)
-      assert min(IntegerUtils.bit_length(k), IntegerUtils.bit_length(n - k)) >= 320
+      assert min(IntegerUtils.bitLength(k), IntegerUtils.bitLength(n - k)) >= 320
     end
 
     keys = for _ <- 1..16, do: PrivateKey.generate(nil, :secp384r1)
-    assert Enum.any?(keys, fn key -> IntegerUtils.bit_length(key.secret) > 256 end)
+    assert Enum.any?(keys, fn key -> IntegerUtils.bitLength(key.secret) > 256 end)
   end
 
   test "testHedgedSignaturesDiffer" do
@@ -238,11 +238,46 @@ defmodule P384Test do
 
     counts =
       for k <- scalars do
-        {_point, steps} = Math.ladder(curve."G", k, n, curve."A", curve."P")
-        steps
+        steps(curve, k)
       end
 
     assert Enum.uniq(counts) == [Curve.nBitLength(curve) + 1]
+  end
+
+  # The ladder is private, so count its steps through local-call tracing of
+  # jacobianDouble: every step doubles exactly once, whatever the scalar bit.
+  defp steps(curve, k) do
+    Code.ensure_loaded(Math)
+    tracer = spawn_link(fn -> countTraceCalls(0) end)
+
+    :erlang.trace_pattern({Math, :jacobianDouble, 3}, true, [:local])
+    :erlang.trace(self(), true, [:call, {:tracer, tracer}])
+
+    try do
+      Math.multiply(curve."G", k, curve."N", curve."A", curve."P")
+    after
+      :erlang.trace(self(), false, [:call])
+      :erlang.trace_pattern({Math, :jacobianDouble, 3}, false, [:local])
+    end
+
+    ref = :erlang.trace_delivered(self())
+
+    receive do
+      {:trace_delivered, _, ^ref} -> :ok
+    end
+
+    send(tracer, {:count, self()})
+
+    receive do
+      {:count, count} -> count
+    end
+  end
+
+  defp countTraceCalls(count) do
+    receive do
+      {:trace, _pid, :call, _mfa} -> countTraceCalls(count + 1)
+      {:count, caller} -> send(caller, {:count, count})
+    end
   end
 
   test "testLadderMatchesOpenssl" do
@@ -255,6 +290,50 @@ defmodule P384Test do
 
       assert Math.multiply(curve."G", k, n, curve."A", curve."P") == expected
       assert PrivateKey.getPublicKey(PrivateKey.generate(k, curve)).point == expected
+    end
+  end
+
+  test "testAddRefusesSecp384r1Oid" do
+    known = KnownCurves.secp384r1()
+    curve = %Curve{
+      A: known."A",
+      B: known."B",
+      P: known."P",
+      N: known."N",
+      G: known."G",
+      name: :clonedP384,
+      oid: [1, 3, 132, 0, 34]
+    }
+
+    assert_raise RuntimeError, ~r/built in/, fn -> KnownCurves.add(curve) end
+  end
+
+  test "testMalformedPrivateKeyDerReturnsError" do
+    der = PrivateKey.toDer(privateKey())
+    assert <<0x30, 0x81, _length, _rest::binary>> = der
+
+    for truncated <- [<<0x30>>, <<0x30, 0x81>>, binary_part(der, 0, 2 + 1), binary_part(der, 0, byte_size(der) - 1)] do
+      assert {:error, _} = PrivateKey.fromDer(truncated)
+    end
+  end
+
+  test "testCompressedNonResidueXReturnsError" do
+    curve = KnownCurves.secp384r1()
+    x = nonResidueX(curve)
+    hex = x |> Integer.to_string(16) |> String.pad_leading(96, "0")
+
+    assert_raise RuntimeError, ~r/quadratic residue/, fn ->
+      PublicKey.fromCompressed("03" <> hex, :secp384r1)
+    end
+  end
+
+  defp nonResidueX(curve, x \\ 5) do
+    ySquared = IntegerUtils.modulo(x * x * x + curve."A" * x + curve."B", curve."P")
+
+    if IntegerUtils.modPow(ySquared, div(curve."P" - 1, 2), curve."P") == curve."P" - 1 do
+      x
+    else
+      nonResidueX(curve, x + 1)
     end
   end
 end

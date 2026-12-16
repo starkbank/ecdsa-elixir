@@ -9,6 +9,7 @@ defmodule EllipticCurve.Ecdsa do
 
   alias EllipticCurve.Utils.Integer, as: IntegerUtils
   alias EllipticCurve.{Point, Signature, Math, Curve}
+  alias EllipticCurve.Curve.KnownCurves
 
   import Bitwise
 
@@ -97,6 +98,7 @@ defmodule EllipticCurve.Ecdsa do
     end
   end
 
-  defp defaultHashfunc(%Curve{oid: [1, 3, 132, 0, 34]}), do: :sha384
-  defp defaultHashfunc(_curve), do: :sha256
+  defp defaultHashfunc(%Curve{oid: oid}) do
+    if oid == KnownCurves.secp384r1Oid(), do: :sha384, else: :sha256
+  end
 end

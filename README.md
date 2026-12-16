@@ -37,7 +37,7 @@ We currently support these curves, each signing and verifying with the default h
 | `prime256v1` (P-256) | SHA-256 |
 | `secp384r1` (P-384) | SHA-384 |
 
-You can add more curves to the project. You just need to use the `KnownCurves.add/1` function.
+You can add more curves to the project. You just need to use the `KnownCurves.add/1` function. It refuses the OIDs of the built-in curves above. A hand-built `%Curve{}` carrying the secp384r1 OID defaults to SHA-384 as well.
 
 ### Speed
 
