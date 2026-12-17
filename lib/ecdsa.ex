@@ -8,108 +8,92 @@ defmodule EllipticCurve.Ecdsa do
   """
 
   alias EllipticCurve.Utils.Integer, as: IntegerUtils
-  alias EllipticCurve.Utils.BinaryAscii
-  alias EllipticCurve.{Point, Signature, Math}
+  alias EllipticCurve.{Point, Signature, Math, Curve}
+
+  import Bitwise
 
   @doc """
-  Generates a message signature based on a private key
+  Generates a message signature based on a private key.
 
-  Parameters:
-  - message [string]: message that will be signed
-  - privateKey [%EllipticCurve.PrivateKey]: private key data associated with the signer
-  - options [keyword list]: refines request
-    - hashfunc [:method]: defines the hash function applied to the message. Must be compatible with :crypto.hash. Default: :sha256;
-
-  Returns signature:
-  - signature [string]: base-64 message signature;
-
-  ## Example:
-
-      iex> EllipticCurve.Ecdsa.sign("my message", privateKey)
-      "MEQCIFp2TrQ6RlThbEOeYin2t+Dz3TAebeK/kinZaU0Iltm4AiBXyvyCTwgjOBo5eZNssw/3shTqn8eHZyoRiToSttrRFw=="
+  Uses hedged RFC 6979 nonces (deterministic derivation plus fresh random entropy), low-S normalization, and hash truncation.
   """
   def sign(message, privateKey, options \\ []) do
     %{hashfunc: hashfunc} = Enum.into(options, %{hashfunc: :sha256})
 
-    numberMessage =
-      :crypto.hash(hashfunc, message)
-      |> BinaryAscii.numberFromString()
-
     curveData = privateKey.curve
+    byteMessage = :crypto.hash(hashfunc, message)
+    numberMessage = IntegerUtils.numberFromByteString(byteMessage, Curve.nBitLength(curveData))
 
-    randNum = IntegerUtils.between(1, curveData."N" - 1)
+    state = IntegerUtils.rfc6979Init(byteMessage, privateKey.secret, curveData, hashfunc)
 
-    r =
-      Math.multiply(curveData."G", randNum, curveData."N", curveData."A", curveData."P").x
-      |> IntegerUtils.modulo(curveData."N")
+    {r, s, randSignPoint} = findValidRs(state, numberMessage, curveData, privateKey.secret)
 
-    s =
-      ((numberMessage + r * privateKey.secret) * Math.inv(randNum, curveData."N"))
-      |> IntegerUtils.modulo(curveData."N")
+    # Bit 0 is the parity of R.y, bit 1 says R.x overflowed the order (r = x - N).
+    recoveryId = band(randSignPoint.y, 1) + if(randSignPoint.x >= curveData."N", do: 2, else: 0)
 
-    %Signature{r: r, s: s}
+    # Low-S normalization; negating s negates R, which flips the parity of R.y.
+    {s, recoveryId} =
+      if s > div(curveData."N", 2) do
+        {curveData."N" - s, bxor(recoveryId, 1)}
+      else
+        {s, recoveryId}
+      end
+
+    %Signature{r: r, s: s, recoveryId: recoveryId}
+  end
+
+  defp findValidRs(state, numberMessage, curveData, secret) do
+    {randNum, newState} = IntegerUtils.rfc6979Next(state)
+
+    randSignPoint = Math.multiply(curveData."G", randNum, curveData."N", curveData."A", curveData."P")
+    r = IntegerUtils.modulo(randSignPoint.x, curveData."N")
+    s = IntegerUtils.modulo(
+      (numberMessage + r * secret) * Math.blindedInv(randNum, curveData."N"),
+      curveData."N"
+    )
+
+    if r == 0 or s == 0 do
+      findValidRs(IntegerUtils.rfc6979Advance(newState), numberMessage, curveData, secret)
+    else
+      {r, s, randSignPoint}
+    end
   end
 
   @doc """
-  Verifies a message signature based on a public key
+  Verifies a message signature based on a public key.
 
-  Parameters:
-  - `message` [string]: message that will be signed
-  - `signature` [%EllipticCurve.Signature]: signature associated with the message
-  - `publicKey` [%EllipticCurve.PublicKey]: public key associated with the message signer
-  - `options` [keyword list]: refines request
-    - `:hashfunc` [:method]: defines the hash function applied to the message. Must be compatible with :crypto.hash. Default: :sha256;
-
-  Returns:
-  - verified [bool]: true if message, public key and signature are compatible, false otherwise;
-
-  ## Example:
-
-      iex> EllipticCurve.Ecdsa.verify?(message, signature, publicKey)
-      true
-      iex> EllipticCurve.Ecdsa.verify?(wrongMessage, signature, publicKey)
-      false
-      iex> EllipticCurve.Ecdsa.verify?(message, wrongSignature, publicKey)
-      false
-      iex> EllipticCurve.Ecdsa.verify?(message, signature, wrongPublicKey)
-      false
+  Includes public key on-curve validation and uses Shamir's trick for fast verification.
   """
   def verify?(message, signature, publicKey, options \\ []) do
     %{hashfunc: hashfunc} = Enum.into(options, %{hashfunc: :sha256})
 
-    numberMessage =
-      :crypto.hash(hashfunc, message)
-      |> BinaryAscii.numberFromString()
-
     curveData = publicKey.curve
+    byteMessage = :crypto.hash(hashfunc, message)
+    numberMessage = IntegerUtils.numberFromByteString(byteMessage, Curve.nBitLength(curveData))
 
-    inv = Math.inv(signature.s, curveData."N")
-
-    v = Math.add(
-      Math.multiply(
-        curveData."G",
-        IntegerUtils.modulo(numberMessage * inv, curveData."N"),
-        curveData."N",
-        curveData."A",
-        curveData."P"
-      ),
-      Math.multiply(
-        publicKey.point,
-        IntegerUtils.modulo(signature.r * inv, curveData."N"),
-        curveData."N",
-        curveData."A",
-        curveData."P"
-      ),
-      curveData."A",
-      curveData."P"
-    )
+    r = signature.r
+    s = signature.s
 
     cond do
-      signature.r < 1 || signature.r >= curveData."N" -> false
-      signature.s < 1 || signature.s >= curveData."N" -> false
-      Point.isAtInfinity?(v) -> false
-      IntegerUtils.modulo(v.x, curveData."N") != signature.r -> false
-      true -> true
+      r < 1 or r > curveData."N" - 1 -> false
+      s < 1 or s > curveData."N" - 1 -> false
+      not Curve.contains?(curveData, publicKey.point) -> false
+      true ->
+        inv = Math.inv(s, curveData."N")
+
+        v = Math.multiplyAndAdd(
+          curveData."G",
+          IntegerUtils.modulo(numberMessage * inv, curveData."N"),
+          publicKey.point,
+          IntegerUtils.modulo(r * inv, curveData."N"),
+          curveData
+        )
+
+        if Point.isAtInfinity?(v) do
+          false
+        else
+          IntegerUtils.modulo(v.x, curveData."N") == r
+        end
     end
   end
 end

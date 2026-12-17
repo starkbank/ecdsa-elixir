@@ -74,8 +74,12 @@ defmodule EllipticCurve.Utils.Der do
 
     {numberBytes, rest} = splitOnLength(trimmedString)
 
+    if byte_size(numberBytes) == 0 do
+      raise "zero-length DER INTEGER"
+    end
+
     if getFirstByte(numberBytes) >= @hex160 do
-      throw("nBytes #{getFirstByte(numberBytes)} >= #{@hex160}")
+      raise("nBytes #{getFirstByte(numberBytes)} >= #{@hex160}")
     end
 
     {parsed, ""} =
@@ -129,9 +133,13 @@ defmodule EllipticCurve.Utils.Der do
     splitOnLength(trimmedString)
   end
 
+  def removeConstructed("") do
+    raise "wanted constructed tag (0xa0-0xbf), got end of input"
+  end
+
   def removeConstructed(<<s0>> <> trimmedString) do
     if (s0 &&& @hex224) != @hex129 do
-      throw("wanted constructed tag (0xa0-0xbf), got #{Integer.to_string(s0, 16)}")
+      raise("wanted constructed tag (0xa0-0xbf), got #{Integer.to_string(s0, 16)}")
     end
 
     {body, rest} = splitOnLength(trimmedString)
@@ -234,7 +242,7 @@ defmodule EllipticCurve.Utils.Der do
 
   defp readNumber(string, number \\ 0, lengthLength \\ 0) do
     if lengthLength > byte_size(string) do
-      throw("ran out of length bytes")
+      raise("ran out of length bytes")
     end
 
     if lengthLength > 0 and
@@ -271,7 +279,7 @@ defmodule EllipticCurve.Utils.Der do
       lengthLength = num &&& @hex127
 
       if lengthLength > byte_size(string) - 1 do
-        throw("ran out of length bytes")
+        raise("ran out of length bytes")
       end
 
       {parsed, ""} =
@@ -287,12 +295,20 @@ defmodule EllipticCurve.Utils.Der do
     end
   end
 
+  defp checkSequenceError("", start) do
+    raise "wanted sequence #{Base.encode16(start)}, got end of input"
+  end
+
   defp checkSequenceError(<<first>> <> rest, start) do
     if <<first>> != start do
-      throw("wanted sequence #{Base.encode16(start)}, got #{Base.encode16(<<first>>)}")
+      raise("wanted sequence #{Base.encode16(start)}, got #{Base.encode16(<<first>>)}")
     end
 
     rest
+  end
+
+  defp getFirstByte("") do
+    raise "ran out of bytes"
   end
 
   defp getFirstByte(<<first>> <> _rest) do
