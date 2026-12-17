@@ -13,6 +13,8 @@ Given a version number MAJOR.MINOR.PATCH, increment:
 
 
 ## [Unreleased]
+
+## [2.0.0] - 2026-12-17
 ### Added
 - secp384r1 (P-384) curve, signing and verifying with SHA-384 by default
 - hedged RFC 6979 nonces (deterministic derivation plus fresh random entropy) and low-S signatures when signing, with hash truncation for hashes larger than the curve order
